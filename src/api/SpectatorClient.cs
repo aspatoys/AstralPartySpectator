@@ -31,13 +31,14 @@ public sealed class SpectatorClient : IAsyncDisposable
     int disposed;
     ProtocolFrameDiagnostic? lastFrame;
     string? failureStage;
+    readonly Action<string>? log;
     readonly Dictionary<short, string> incoming = new()
     {
         [1001]="KickS2C", [1016]="GameFinishS2C", [1040]="UpdateHeroAttrS2C",
         [1109]="RoomHeroCardChangeS2C", [5008]="SyncRoomS2C",
         [5192]="WatchJoinRoomS2C", [5194]="WatchRefreshRoomStateS2C", [5196]="WatchExitRoomS2C"
     };
-    public SpectatorClient(ProtocolMessages protocol, AuthHandoff auth) { this.protocol=protocol; this.auth=auth; }
+    public SpectatorClient(ProtocolMessages protocol, AuthHandoff auth, Action<string>? log=null) { this.protocol=protocol; this.auth=auth; this.log=log; }
     public object Status() { lock(stateGate) return new { status, authenticated, uncertain, connected=tcp?.TerminalError==null && tcp!=null, failureStage, lastFrame,
         acceptedVersion=new[]{auth.ProtocolVersion1,auth.ProtocolVersion2,auth.ProtocolVersion3}, spectator=state?.Diagnostic() }; }
     public object? Snapshot()
@@ -71,7 +72,7 @@ public sealed class SpectatorClient : IAsyncDisposable
             var player=ProtocolMessages.Get(data,"Player");
             long account=Long(player==null?null:ProtocolMessages.Get(player,"Id"));
             if(session==0 || account==0) throw new InvalidDataException("Login response lacks an authenticated session/player.");
-            lock(stateGate) { tcp.SessionId=session; state=new SpectatorState(account); authenticated=true; status="logged_in"; failureStage=null; lastHeartbeat=DateTime.UtcNow; }
+            lock(stateGate) { tcp.SessionId=session; state=new SpectatorState(account); if(log!=null) state.Trace+=log; authenticated=true; status="logged_in"; failureStage=null; lastHeartbeat=DateTime.UtcNow; log?.Invoke("login success session-established"); }
             heartbeat=HeartbeatLoop();
         }
         catch { lock(stateGate) { status="login_failed"; authenticated=false; } throw; }
@@ -112,9 +113,10 @@ public sealed class SpectatorClient : IAsyncDisposable
     }
     async Task<Frame> Request(short command,string type,Dictionary<string,object?> values,CancellationToken ct)
     {
+        log?.Invoke($"rpc send cmd={command} type={type}");
         var message=protocol.Create("party.protocol."+type,values);
         var response=await tcp!.CallAsync(command,protocol.MessageBytes(message),ct);
-        Check(response,(short)(command+1));return response;
+        Check(response,(short)(command+1));log?.Invoke($"rpc response cmd={response.Command} error={response.Error} payloadBytes={response.Payload.Length}");return response;
     }
     void ValidateVersion(Frame frame)
     {
@@ -136,6 +138,7 @@ public sealed class SpectatorClient : IAsyncDisposable
     }
     void ApplyKnown(Frame frame)
     {
+        log?.Invoke($"push cmd={frame.Command} version={frame.Version1}.{frame.Version2}.{frame.Version3} error={frame.Error} payloadBytes={frame.Payload.Length}");
         if(!incoming.TryGetValue(frame.Command,out var type))return;
         var parsed=protocol.Parse("party.protocol."+type,frame.Payload.ToArray());
         lock(stateGate){state?.Apply(frame.Command,parsed);if(frame.Command==1016||frame.Command==5196)status="logged_in";}

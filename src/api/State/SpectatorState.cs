@@ -11,6 +11,8 @@ public sealed class SpectatorState(long ownAccountId)
     public sealed record CardView(int cardUid,int cardId,int purifyNum,bool isTemp,int battleCost);
     public sealed record PlayerView(string playerId,int slot,string? nick,int? heroId=null,int? hp=null,int? maxHp=null,int? gold=null,int? attack=null,int? defense=null);
     public bool HasAuthority=>authority;
+    public event Action<string>? Trace; 
+    void Log(string message)=>Trace?.Invoke(message);
     readonly Dictionary<long,Hand> hands=new();
     readonly Dictionary<long,PlayerView> players=new();
     long stagedRoom,room,focus;
@@ -19,7 +21,7 @@ public sealed class SpectatorState(long ownAccountId)
     public long RoomId=>room!=0?room:stagedRoom;
     public bool IsReady=>authority&&hands.TryGetValue(focus,out var hand)&&hand.Known;
     public object Diagnostic()=>new{officialSpectating=authority,ready=IsReady,roomId=RoomId.ToString(CultureInfo.InvariantCulture),playerCount=players.Count,reason=IsReady?null:reason};
-    public void Reset(string why){stagedRoom=room=focus=0;authority=false;hands.Clear();players.Clear();reason=why;}
+    public void Reset(string why){Log($"state reset reason={why} room={room}");stagedRoom=room=focus=0;authority=false;hands.Clear();players.Clear();reason=why;}
     public void Focus(long id)
     {if(!authority||!players.ContainsKey(id))throw new InvalidOperationException("Unknown spectator player");focus=id;}
     public object Snapshot()
@@ -41,11 +43,11 @@ public sealed class SpectatorState(long ownAccountId)
             case 5192:
                 Reset("Awaiting official spectator refresh");
                 var map=Number(Get(data,"MapType"));if(map!=4&&map!=12)return;
-                stagedRoom=Number(Get(data,"RoomId"));return;
+                stagedRoom=Number(Get(data,"RoomId"));Log($"watch join accepted preliminary room={stagedRoom} map={map}");return;
             case 5194:
-                var declared=Number(Get(data,"RoomId"));var full=Get(data,"Room");
-                if(full==null||stagedRoom==0||(declared!=0&&declared!=stagedRoom)||Number(Get(full,"Id"))!=stagedRoom){Reset("Spectator room mismatch");return;}
-                AcceptRoom(full,true);return;
+                var declared=Number(Get(data,"RoomId"));var full=Get(data,"Room");var innerRoom=full==null?0:Number(Get(full,"Id"));
+                if(full==null||stagedRoom==0||(declared!=0&&declared!=stagedRoom)||innerRoom!=stagedRoom){Log($"refresh rejected declaredRoom={declared} stagedRoom={stagedRoom} innerRoom={innerRoom}");Reset("Spectator room mismatch");return;}
+                Log($"watch refresh snapshot room={stagedRoom}");AcceptRoom(full,true);return;
             case 5008:case 1003:
                 if(!authority)return;
                 var sync=Get(data,"Room");if(sync==null){Reset("Room snapshot missing");return;}AcceptRoom(sync,false);return;
@@ -77,7 +79,8 @@ public sealed class SpectatorState(long ownAccountId)
         var roster=List(full,"Players");var viewers=List(full,"WatchPlayers");
         if(id==0||id!=(initial?stagedRoom:room)||roomState!=25||(map!=4&&map!=12)
             ||!viewers.Any(p=>Number(Get(p,"Id"))==ownAccountId)||roster.Any(p=>Number(Get(p,"Id"))==ownAccountId))
-        {Reset("Room no longer confirms official PVE spectator authority");return;}
+        {Log($"room rejected id={id} expected={(initial?stagedRoom:room)} state={roomState} map={map} roster={roster.Length} viewers={viewers.Length}");Reset("Room no longer confirms official PVE spectator authority");return;}
+        Log($"room authority accepted id={id} players={roster.Length} viewers={viewers.Length}");
         authority=true;room=id;stagedRoom=0;hands.Clear();players.Clear();
         foreach(var player in roster)
         {
@@ -94,7 +97,7 @@ public sealed class SpectatorState(long ownAccountId)
     {
         if(!players.ContainsKey(id))return;
         var cards=ParseCards(values);if(cards==null){Invalidate(id,values.Length);return;}
-        hands[id]=new(true,values.Length,cards,"authoritative");
+        hands[id]=new(true,values.Length,cards,"authoritative");Log($"hand replacement player={id} count={values.Length} source=full");
     }
     void ConvertHand(long id,object[] patches)
     {
@@ -104,7 +107,7 @@ public sealed class SpectatorState(long ownAccountId)
         var byUid=updates.ToDictionary(c=>c.cardUid);
         hands[id]=new(true,hand.Count,hand.Cards.Select(c=>byUid.GetValueOrDefault(c.cardUid,c)).ToArray(),"authoritative");
     }
-    void Invalidate(long id,int count){if(players.ContainsKey(id))hands[id]=new(false,count,Array.Empty<CardView>(),"server_masked_or_incomplete");reason="Focused hand is masked or not authoritative";}
+    void Invalidate(long id,int count){if(players.ContainsKey(id))hands[id]=new(false,count,Array.Empty<CardView>(),"server_masked_or_incomplete");reason="Focused hand is masked or not authoritative";Log($"hand unavailable player={id} count={count} reason=masked_or_incomplete");}
     static CardView[]? ParseCards(object[] values)
     {
         var cards=new List<CardView>();var seen=new HashSet<int>();

@@ -27,8 +27,9 @@ for(int i=0;i<args.Length;i++)
 if(protocolDirectory==null||handoffDirectory==null)throw new ArgumentException("Set SPECTATOR_PROTOCOL_DIR/SPECTATOR_HANDOFF_DIR or pass --protocol/--handoff.");
 webPath ??= Path.Combine(AppContext.BaseDirectory,"wwwroot");
 var token=Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
+void Log(string message)=>Console.WriteLine($"[spectator] {DateTime.UtcNow:O} {message}");
 CredentialStore? credentialStore=cachePath==null?null:new CredentialStore(cachePath,keyPath);
-SpectatorClient? client=credentialStore?.Exists==true?new SpectatorClient(new ProtocolMessages(protocolDirectory),credentialStore.Load()):null;
+SpectatorClient? client=credentialStore?.Exists==true?new SpectatorClient(new ProtocolMessages(protocolDirectory),credentialStore.Load(),Log):null;
 using var authGate=new SemaphoreSlim(1,1);
 SpectatorCatalog? catalog=dataPath==null?null:new SpectatorCatalog(protocolDirectory,dataPath);
 var builder=WebApplication.CreateBuilder(new WebApplicationOptions{Args=Array.Empty<string>(),WebRootPath=webPath});
@@ -50,6 +51,7 @@ app.Use(async(ctx,next)=>
     catch(OperationCanceledException){if(!ctx.Response.HasStarted)ctx.Response.StatusCode=408;}
     catch(Exception e)
     {
+        Log($"request failed path={ctx.Request.Path} type={e.GetType().Name} officialError={(e as OfficialRpcException)?.Code.ToString() ?? "none"}");
         // Never serialize exceptions or raw protocol payload: authentication may contain secrets.
         var code=e is ArgumentException or JsonException or FormatException ? 400 : e is TimeoutException ? 504 : e is InvalidOperationException ? 409 : 503;
         if(!ctx.Response.HasStarted)
@@ -93,7 +95,7 @@ app.MapPost("/auth/import",async(HttpContext ctx)=>
                     if(handoff.ProtocolVersion1 is <0 or >255 || handoff.ProtocolVersion2 is <0 or >255 || handoff.ProtocolVersion3 is <0 or >255)
                         throw new InvalidDataException("Invalid resource version");
                     credentialStore?.Save(handoff);
-                    client=new SpectatorClient(new ProtocolMessages(protocolDirectory),handoff);
+                    client=new SpectatorClient(new ProtocolMessages(protocolDirectory),handoff,Log);
                     File.Delete(responsePath);
                     Array.Clear(bytes);
                     return Results.Json(new{status="authentication_loaded",next="Close the game before POST /login to avoid concurrent account sessions."});
