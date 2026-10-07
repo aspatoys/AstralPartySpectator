@@ -1,0 +1,27 @@
+# Build the React UI, then publish the ASP.NET API with the UI in wwwroot.
+FROM node:22-alpine AS web-build
+WORKDIR /src/web
+COPY src/web/package.json src/web/pnpm-lock.yaml src/web/pnpm-workspace.yaml ./
+RUN corepack enable && pnpm install --frozen-lockfile
+COPY src/web ./
+RUN pnpm build
+
+FROM mcr.microsoft.com/dotnet/sdk:8.0 AS api-build
+WORKDIR /src
+COPY src/api ./api
+COPY --from=web-build /src/web/dist ./api/wwwroot
+RUN dotnet publish api/SpectatorWeb.Api.csproj -c Release -o /out --no-restore
+
+FROM mcr.microsoft.com/dotnet/aspnet:8.0 AS runtime
+WORKDIR /app
+ENV ASPNETCORE_URLS=http://0.0.0.0:18743 \
+    SPECTATOR_LISTEN=0.0.0.0 \
+    PORT=18743 \
+    SPECTATOR_PROTOCOL_DIR=/data/protocol \
+    SPECTATOR_HANDOFF_DIR=/data/handoff \
+    SPECTATOR_DATA_DIR=/data/config \
+    SPECTATOR_CACHE_PATH=/data/credentials/account.auth \
+    SPECTATOR_CREDENTIAL_KEY_FILE=/data/credentials/account.key
+COPY --from=api-build /out ./
+EXPOSE 18743
+ENTRYPOINT ["dotnet", "SpectatorWeb.Api.dll"]
