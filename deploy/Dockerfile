@@ -10,6 +10,7 @@ FROM mcr.microsoft.com/dotnet/sdk:8.0 AS api-build
 WORKDIR /src
 COPY src/api ./api
 COPY --from=web-build /src/web/dist ./api/wwwroot
+RUN dotnet restore api/SpectatorWeb.Api.csproj
 RUN dotnet publish api/SpectatorWeb.Api.csproj -c Release -o /out --no-restore
 
 FROM mcr.microsoft.com/dotnet/aspnet:8.0 AS runtime
