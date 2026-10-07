@@ -12,6 +12,7 @@ string? protocolDirectory=Environment.GetEnvironmentVariable("SPECTATOR_PROTOCOL
     dataPath=Environment.GetEnvironmentVariable("SPECTATOR_DATA_DIR");
 int port=int.TryParse(Environment.GetEnvironmentVariable("PORT"),out var environmentPort)&&environmentPort is >0 and <=65535?environmentPort:18743;
 string listen=Environment.GetEnvironmentVariable("SPECTATOR_LISTEN") ?? "127.0.0.1";
+var allowedHosts=(Environment.GetEnvironmentVariable("SPECTATOR_ALLOWED_HOSTS") ?? "127.0.0.1,localhost").Split(',',StringSplitOptions.RemoveEmptyEntries|StringSplitOptions.TrimEntries).ToHashSet(StringComparer.OrdinalIgnoreCase);
 for(int i=0;i<args.Length;i++)
 {
     if(args[i]=="--protocol"&&i+1<args.Length)protocolDirectory=Path.GetFullPath(args[++i]);
@@ -41,7 +42,7 @@ app.Use(async(ctx,next)=>
     ctx.Response.Headers.CacheControl="no-store";
     ctx.Response.Headers["X-Frame-Options"]="DENY";
     ctx.Response.Headers["X-Content-Type-Options"]="nosniff";
-    if(ctx.Request.Host.Host is not ("127.0.0.1" or "localhost")){ctx.Response.StatusCode=403;return;}
+    if(!allowedHosts.Contains("*")&&!allowedHosts.Contains("0.0.0.0")&&!allowedHosts.Contains(ctx.Request.Host.Host)){ctx.Response.StatusCode=403;return;}
     bool uiFile=ctx.Request.Path=="/"||ctx.Request.Path.StartsWithSegments("/assets")||ctx.Request.Path=="/favicon.svg";
     bool uiConfig=ctx.Request.Path=="/ui/config";
     if(uiConfig&&(ctx.Request.Headers["X-Spectator-UI"]!="1"||ctx.Request.Headers["Sec-Fetch-Site"]=="cross-site")){ctx.Response.StatusCode=403;return;}

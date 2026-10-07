@@ -13,6 +13,7 @@ services:
       SPECTATOR_CACHE_PATH: /data/credentials/account.auth
       SPECTATOR_CREDENTIAL_KEY_FILE: /data/credentials/account.key
       SPECTATOR_LISTEN: 0.0.0.0
+      SPECTATOR_ALLOWED_HOSTS: ${SPECTATOR_ALLOWED_HOSTS:-0.0.0.0}
       PORT: 18743
     volumes:
       # These are local development inputs, not public image contents.
