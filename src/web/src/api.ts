@@ -22,10 +22,10 @@ export async function api<T>(path: string, body?: object): Promise<T> {
   await configure()
   const response = await fetch(path, { method: body ? 'POST' : 'GET', headers: { Authorization: `Bearer ${token}`, ...(body ? { 'Content-Type': 'application/json' } : {}) }, body: body ? JSON.stringify(body) : undefined, cache: 'no-store', signal: AbortSignal.timeout(body ? 35000 : 8000) })
   if (!response.ok) {
-    const detail = await response.json().catch(() => ({})) as { error?: string; serverError?: number }
+    const detail = await response.json().catch(() => ({})) as { error?: string; serverError?: number; serverMessage?: string }
     if (response.status === 401) token = undefined
     const messages: Record<string, string> = { state_unavailable: '正在等待房间快照。', authentication_required: '本地服务尚未载入登录信息。', operation_timeout: '操作超时，请查看服务状态后重试。', unauthorized: '访问令牌失效，请重试。' }
-    throw new ApiError(response.status, `${messages[detail.error ?? ''] ?? `请求失败（HTTP ${response.status}）`}${detail.serverError != null ? `，官方服务错误 ${detail.serverError}` : ''}`)
+    throw new ApiError(response.status, `${detail.serverMessage ?? messages[detail.error ?? ''] ?? `请求失败（HTTP ${response.status}）`}`)
   }
   return response.json() as Promise<T>
 }

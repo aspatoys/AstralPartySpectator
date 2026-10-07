@@ -52,7 +52,12 @@ app.Use(async(ctx,next)=>
     {
         // Never serialize exceptions or raw protocol payload: authentication may contain secrets.
         var code=e is ArgumentException or JsonException or FormatException ? 400 : e is TimeoutException ? 504 : e is InvalidOperationException ? 409 : 503;
-        if(!ctx.Response.HasStarted){ctx.Response.StatusCode=code;await ctx.Response.WriteAsJsonAsync(new{error=e is TimeoutException?"operation_timeout":"operation_failed",category=e.GetType().Name,serverError=e is OfficialRpcException rpc?(short?)rpc.Code:null});}
+        if(!ctx.Response.HasStarted)
+        {
+            short? serverError=e is OfficialRpcException rpc?(short?)rpc.Code:null;
+            ctx.Response.StatusCode=code;
+            await ctx.Response.WriteAsJsonAsync(new{error=e is TimeoutException?"operation_timeout":"operation_failed",category=e.GetType().Name,serverError,serverMessage=ServerErrorMessages.ServerErrorMessage(serverError)});
+        }
     }
 });
 if(webPath!=null){app.UseDefaultFiles();app.UseStaticFiles();}
