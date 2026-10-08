@@ -103,9 +103,15 @@ function App() {
   const players = [...(snapshot?.players ?? [])].sort((a, b) => a.slot - b.slot).slice(0, 4)
   const roomId = snapshot?.roomId
   return <main className="mx-auto max-w-7xl px-5 py-8 sm:px-8 sm:py-12">
-    <header className="mb-9 flex flex-wrap items-end justify-between gap-5">
+    <header className="mb-9 flex flex-wrap items-start justify-between gap-5">
       <div className="flex items-center gap-4"><img className="site-logo" src={logo} alt="" /><div><p className="eyebrow mb-3 text-teal">ASTRAL PARTY / LIVE SPECTATOR</p><h1 className="text-3xl font-bold tracking-tight sm:text-4xl">吉星派对 <span className="text-teal">·</span> 观战台</h1><p className="mt-3 text-sm text-muted">输入观战码，直接查询四人手牌与公开属性。</p></div></div>
-      <div className="flex items-center gap-2 text-xs text-muted"><span className="status-dot" />官方 PVE 观战</div>
+      <div className="flex flex-col gap-3 sm:items-end">
+        <nav aria-label="联系与项目链接" className="flex flex-wrap items-center gap-x-4 gap-y-2 text-sm">
+          <span className="text-muted">反馈QQ群：<span className="font-semibold text-teal">1078464597</span></span>
+          <a className="font-semibold text-teal underline-offset-4 hover:underline focus-visible:underline" href="https://github.com/higashitaniyume/AstralParty.Toys" target="_blank" rel="noopener noreferrer" aria-label="AstralParty.Toys工具 GitHub 仓库（新窗口打开）">AstralParty.Toys工具</a>
+        </nav>
+        <div className="flex items-center gap-2 text-xs text-muted"><span className="status-dot" />官方 PVE 观战</div>
+      </div>
     </header>
     <section className="control-panel" aria-label="查询观战房间">
       <form className="flex flex-wrap items-end gap-3" onSubmit={event => { event.preventDefault(); void runQuery() }}>
