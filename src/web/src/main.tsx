@@ -41,7 +41,7 @@ function PlayerPanel({ player, position }: { player?: Player; position: number }
     <div className="mb-3 mt-6 flex items-center justify-between"><h3 className="text-sm font-semibold">手牌</h3><span className="text-xs text-muted">{player?.handCount != null ? `${player.handCount} 张` : '数量未知'}</span></div>
     {!handKnown ? <div className="empty-hand"><span aria-hidden="true" className="empty-symbol">◇</span><p>{player ? '服务器未提供这位玩家的手牌' : '尚未收到玩家数据'}</p><p className="mt-1 text-xs">{player ? '手牌被遮蔽或暂时不可用' : '不会用示例卡牌填充'}</p></div>
       : player.cards.length === 0 ? <div className="empty-hand"><p>{player.handCount === 0 ? '当前没有手牌' : '等待手牌明细'}</p></div>
-      : <ul className="grid gap-3 grid-cols-2 sm:grid-cols-3">{groupCards(player.cards).map(({ card, count }) => {
+      : <ul className="hand-grid">{groupCards(player.cards).map(({ card, count }) => {
         const art = cardArt[`./assets/cards/UT_HandCard_${card.cardId}.png`]
         return <li key={String(card.cardId)} className="hand-card" aria-label={`${card.name || `卡牌 ${card.cardId}`}，${count} 张`}>
           <div className="card-face">
