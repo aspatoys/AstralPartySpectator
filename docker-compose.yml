@@ -16,9 +16,7 @@ services:
       SPECTATOR_ALLOWED_HOSTS: ${SPECTATOR_ALLOWED_HOSTS:-0.0.0.0}
       PORT: 18743
     volumes:
-      # These are local development inputs, not public image contents.
-      - ${SPECTATOR_PROTOCOL_DIR:-../extracted_dlls}:/data/protocol:ro
-      - ${SPECTATOR_DATA_DIR:-../config_extract}:/data/config:ro
+      # Credentials and handoff remain runtime-only; protocol/config are built into the image.
       - ${SPECTATOR_HANDOFF_DIR:-./runtime/handoff}:/data/handoff
       - spectator-credentials:/data/credentials
     restart: unless-stopped

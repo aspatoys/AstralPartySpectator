@@ -1,0 +1,1 @@
+# Runtime-only authentication handoff directory. Never commit auth response files.

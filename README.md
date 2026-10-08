@@ -17,11 +17,11 @@ SpectatorWeb/
 
 ## 本机开发
 
-宿主机开发时，先准备工作区已经提取的只读输入：
+仓库已经包含只读运行时输入：
 
-- `../extracted_dlls/`：游戏 protobuf/热更程序集
-- `../config_extract/`：Card/Character 及中文文案配置
-- `SPECTATOR_HANDOFF_DIR`：游戏 mod 的一次性认证交接目录
+- `data/protocol/`：游戏 protobuf/热更程序集
+- `data/config/`：Card/Character 及中文文案配置
+- `SPECTATOR_HANDOFF_DIR`：游戏 mod 的一次性认证交接目录（只提交空目录模板，不提交认证文件）
 
 启动开发环境：
 

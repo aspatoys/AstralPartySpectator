@@ -24,5 +24,7 @@ ENV ASPNETCORE_URLS=http://0.0.0.0:18743 \
     SPECTATOR_CACHE_PATH=/data/credentials/account.auth \
     SPECTATOR_CREDENTIAL_KEY_FILE=/data/credentials/account.key
 COPY --from=api-build /out ./
+COPY data/protocol /data/protocol
+COPY data/config /data/config
 EXPOSE 18743
 ENTRYPOINT ["dotnet", "SpectatorWeb.Api.dll"]

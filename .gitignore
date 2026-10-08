@@ -2,7 +2,9 @@
 **/obj/
 **/node_modules/
 **/dist/
-runtime/
+runtime/*
+!runtime/handoff/
+!runtime/handoff/.gitkeep
 *.protected
 *.auth
 *.key
