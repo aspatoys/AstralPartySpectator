@@ -33,7 +33,7 @@ public sealed class ApiRequestMiddleware
             bool uiFile = ctx.Request.Path == "/" || ctx.Request.Path.StartsWithSegments("/assets") || ctx.Request.Path == "/favicon.svg" || ctx.Request.Path == "/favicon.ico";
             bool uiConfig = ctx.Request.Path == "/ui/config";
             bool publicQuery = ctx.Request.Path == "/query";
-            bool adminPage = ctx.Request.Path == AccessSettings.AdminPath;
+            bool adminPage = ctx.Request.Path.StartsWithSegments(AccessSettings.AdminPath);
             if (uiConfig && (ctx.Request.Headers["X-Spectator-UI"] != "1" || ctx.Request.Headers["Sec-Fetch-Site"] == "cross-site"))
             { ctx.Response.StatusCode = 403; return; }
             if (adminPage && StatsCollector.IsExternal(ctx)) { ctx.Response.Redirect("/"); return; }

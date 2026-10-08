@@ -6,10 +6,18 @@ RUN corepack enable && pnpm install --frozen-lockfile
 COPY src/web ./
 RUN pnpm build
 
+FROM node:22-alpine AS admin-build
+WORKDIR /src/admin
+COPY src/admin/package.json src/admin/pnpm-lock.yaml src/admin/pnpm-workspace.yaml ./
+RUN corepack enable && pnpm install --frozen-lockfile
+COPY src/admin ./
+RUN pnpm build
+
 FROM mcr.microsoft.com/dotnet/sdk:8.0 AS api-build
 WORKDIR /src
 COPY src/api ./api
 COPY --from=web-build /src/web/dist ./api/wwwroot
+COPY --from=admin-build /src/admin/dist ./api/wwwroot/admin666999
 RUN dotnet restore api/SpectatorWeb.Api.csproj
 RUN dotnet publish api/SpectatorWeb.Api.csproj -c Release -o /out --no-restore
 

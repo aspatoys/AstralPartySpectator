@@ -7,7 +7,8 @@
 ```text
 AstralPartySpectator/
 ├── src/
-│   ├── web/                 React + TypeScript + Vite + Tailwind
+│   ├── web/                 公开观战页面，React + TypeScript + Vite
+│   ├── admin/               管理统计看板，独立 React 构建
 │   └── api/                 ASP.NET Core .NET 8 MVC Controllers、服务、协议和状态机
 ├── scripts/query-load.py    有界的每秒一次观战查询检查
 ├── data/                    只读运行时输入（protocol/config），本机开发用
@@ -72,7 +73,7 @@ docker compose up -d
 
 ## 访问统计与管理页
 
-`/admin666999` 是一个访问统计看板（统计 UA、IP、请求次数、路径、状态码、按天等），需要密码：
+`/admin666999` 是独立构建的 React 访问统计看板，可查看趋势曲线、来源比例、路径和状态分布，并筛选最近请求明细的 IP、UA、外网/局域网等条件；无需在 C# 中维护 HTML。登录后通过 `/admin666999/api/stats` 读取统计，需要密码：
 
 - **仅限局域网**：请求经 Cloudflare Tunnel（带 `CF-Connecting-IP` / `CF-Ray` / `X-Forwarded-For`）或来源 IP 非私有地址时，直接 `302` 回主页 `/`；只有局域网直连才能打开。
 - **密码**：环境变量 `SPECTATOR_ADMIN_PASSWORD`，未设置时默认 `hikariHIKARI666999`。生产环境务必改掉。
@@ -94,6 +95,8 @@ dotnet build src\api\SpectatorWeb.Api.csproj -c Release
 corepack pnpm --dir src\web install --frozen-lockfile
 corepack pnpm --dir src\web run check
 corepack pnpm --dir src\web run build
+corepack pnpm --dir src\admin install --frozen-lockfile
+corepack pnpm --dir src\admin run build
 docker compose config
 ```
 

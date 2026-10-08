@@ -203,21 +203,23 @@ Content-Type: application/json
 ### 访问统计看板（仅局域网）
 
 ```http
-GET  /admin666999          # 浏览器打开，输入密码后查看
-POST /admin666999          # 表单字段 password
+GET  /admin666999            # React 管理页；未登录显示登录表单
+POST /admin666999/login      # 表单字段 password，成功后设置会话 Cookie
+GET  /admin666999/api/stats  # 统计 JSON，未登录返回 401
+POST /admin666999/logout     # 清除会话 Cookie
 ```
 
 - **仅限局域网**：请求带 `CF-Connecting-IP` / `CF-Ray` / `X-Forwarded-For`（即经 Cloudflare Tunnel）或来源 IP 不是私有地址时，直接 `302` 重定向到主页 `/`。
 - **密码**：由环境变量 `SPECTATOR_ADMIN_PASSWORD` 配置，未设置时默认 `hikariHIKARI666999`（**请在生产中改掉**）。
 - 登录成功后在浏览器写入 `HttpOnly`、`SameSite=Strict`、有效期 12 小时的会话 Cookie。
-- `GET /admin666999?format=json` 返回原始统计数据（需已登录，否则 `401`）；`GET /admin666999?logout=1` 退出。
+- React 后台从 `/admin666999/api/stats` 读取统计快照；未登录返回 `401`，界面显示登录表单。`GET /admin666999?format=json` 和旧版表单提交/退出链接仍可使用。最近请求筛选只作用于响应中的最多 200 条记录；历史汇总图表基于持久化计数，不受明细筛选影响。
 
 **持久化**：设置环境变量 `SPECTATOR_STATS_FILE` 指向一个可写文件（如 `/data/stats/stats.json`）后，统计会在启动时载入、每 30 秒以及进程退出时原子写入（先写 `.tmp` 再改名），容器重启/重新部署后不清零；不设置则仅存于内存。
 
 统计内容：
 
 - 汇总：总请求数、局域网/外网请求数、独立 IP 数、独立 UA 数、进程启动时间、首次记录时间与运行时长；
-- 分组计数：按路径、按 IP、按 User-Agent、按状态码、按天；
+- 分组计数：按路径、按 IP、按 User-Agent、按状态码、按天及最近 72 小时；
 - 最近请求明细：时间、来源（局域网/外网）、IP、方法、路径、状态码、UA。
 
 客户端真实 IP 优先取 `CF-Connecting-IP`，其次 `X-Forwarded-For` 首项，最后取 TCP 对端地址。为避免内存无限增长，各分组字典最多保留 2000 个键，超出归入 `(other)`。
