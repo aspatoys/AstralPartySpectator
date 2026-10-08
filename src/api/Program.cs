@@ -30,8 +30,11 @@ webPath ??= Path.Combine(AppContext.BaseDirectory,"wwwroot");
 var token=Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
 void Log(string message)=>Console.WriteLine($"[spectator] {DateTime.UtcNow:O} {message}");
 CredentialStore? credentialStore=cachePath==null?null:new CredentialStore(cachePath,keyPath);
-SpectatorClient? client=credentialStore?.Exists==true?new SpectatorClient(new ProtocolMessages(protocolDirectory),credentialStore.Load(),Log):null;
+AuthHandoff? loadedAuth=credentialStore?.Exists==true?credentialStore.Load():null;
+SpectatorClient? client=null;
+object? lastQuerySnapshot=null;
 using var authGate=new SemaphoreSlim(1,1);
+using var queryGate=new SemaphoreSlim(1,1);
 SpectatorCatalog? catalog=dataPath==null?null:new SpectatorCatalog(protocolDirectory,dataPath);
 var builder=WebApplication.CreateBuilder(new WebApplicationOptions{Args=Array.Empty<string>(),WebRootPath=webPath});
 builder.Logging.ClearProviders();
@@ -66,7 +69,7 @@ app.Use(async(ctx,next)=>
 if(webPath!=null){app.UseDefaultFiles();app.UseStaticFiles();}
 app.MapGet("/ui/config",()=>Results.Json(new{token}));
 app.MapGet("/health",()=>Results.Json(new{status="ok",implementation="standalone_tcp",unityRuntimeLoaded=false}));
-app.MapGet("/status",()=>Results.Json(client?.Status()??new{status="authentication_required"}));
+app.MapGet("/status",()=>Results.Json(new{status=loadedAuth==null?"authentication_required":"ready_for_query",authenticated=loadedAuth!=null,connected=false,oneShot=true}));
 app.MapPost("/auth/import",async(HttpContext ctx)=>
 {
     await authGate.WaitAsync(ctx.RequestAborted);
@@ -96,7 +99,8 @@ app.MapPost("/auth/import",async(HttpContext ctx)=>
                     if(handoff.ProtocolVersion1 is <0 or >255 || handoff.ProtocolVersion2 is <0 or >255 || handoff.ProtocolVersion3 is <0 or >255)
                         throw new InvalidDataException("Invalid resource version");
                     credentialStore?.Save(handoff);
-                    client=new SpectatorClient(new ProtocolMessages(protocolDirectory),handoff,Log);
+                    loadedAuth=handoff;
+                    client=null;
                     File.Delete(responsePath);
                     Array.Clear(bytes);
                     return Results.Json(new{status="authentication_loaded",next="Close the game before POST /login to avoid concurrent account sessions."});
@@ -109,8 +113,22 @@ app.MapPost("/auth/import",async(HttpContext ctx)=>
     }
     finally{authGate.Release();}
 });
-SpectatorClient Current()=>client??throw new InvalidOperationException("Import authentication first.");
-app.MapPost("/login",async(HttpContext ctx)=>{await Current().Login(ctx.RequestAborted);return Results.Json(new{status="logged_in"});});
+SpectatorClient Current()=>client??throw new InvalidOperationException("One-shot mode does not keep a live client.");
+app.MapPost("/login",()=>Results.Json(new{status=loadedAuth==null?"authentication_required":"authentication_loaded"}));
+app.MapPost("/query",async(HttpContext ctx)=>
+{
+    var code=await ReadString(ctx,"watchCode");
+    await queryGate.WaitAsync(ctx.RequestAborted);
+    try
+    {
+        if(loadedAuth==null)throw new InvalidOperationException("Authentication file is not loaded.");
+        await using var oneShot=new SpectatorClient(new ProtocolMessages(protocolDirectory),loadedAuth,Log);
+        var snapshot=await oneShot.QueryOnce(code,ctx.RequestAborted);
+        lastQuerySnapshot=catalog==null?snapshot:catalog.Enrich(snapshot);
+        return Results.Json(lastQuerySnapshot);
+    }
+    finally { queryGate.Release(); }
+});
 app.MapPost("/watch",async(HttpContext ctx)=>
 {
     var body=await ReadString(ctx,"watchCode");await Current().Watch(body,ctx.RequestAborted);return Results.Json(Current().Status());
@@ -120,7 +138,7 @@ app.MapPost("/focus",async(HttpContext ctx)=>
     var text=await ReadString(ctx,"playerId");if(!long.TryParse(text,out var id)||id<=0)throw new ArgumentException("Invalid playerId");await Current().Focus(id,ctx.RequestAborted);return Results.Json(new{status="done"});
 });
 app.MapPost("/leave",async(HttpContext ctx)=>{await Current().Leave(ctx.RequestAborted);return Results.Json(new{status="done"});});
-app.MapGet("/state",()=>{var snapshot=Current().Snapshot();return snapshot==null?Results.Json(new{error="state_unavailable"},statusCode:503):Results.Json(catalog==null?snapshot:catalog.Enrich(snapshot));});
+app.MapGet("/state",()=>lastQuerySnapshot==null?Results.Json(new{error="state_unavailable"},statusCode:503):Results.Json(lastQuerySnapshot));
 Console.WriteLine($"StandaloneSpectator listening on http://127.0.0.1:{port}");
 Console.WriteLine("Bearer token: "+token);
 try{await app.RunAsync();}finally{if(client!=null)await client.DisposeAsync();}

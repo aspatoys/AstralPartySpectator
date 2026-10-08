@@ -49,6 +49,25 @@ public sealed class SpectatorClient : IAsyncDisposable
             return state.Snapshot();
         }
     }
+    /// <summary>One-shot query: login, join, capture the authoritative snapshot, then leave and close.</summary>
+    public async Task<object> QueryOnce(string watchCode, CancellationToken cancellationToken)
+    {
+        await Login(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            await Watch(watchCode, cancellationToken).ConfigureAwait(false);
+            return Snapshot() ?? throw new InvalidOperationException("Official spectator snapshot was unavailable.");
+        }
+        finally
+        {
+            try
+            {
+                if (state?.HasAuthority == true) await Leave(cancellationToken).ConfigureAwait(false);
+            }
+            catch { }
+        }
+    }
+
     public async Task Login(CancellationToken ct)
     {
         await operations.WaitAsync(ct);

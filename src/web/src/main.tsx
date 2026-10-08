@@ -45,7 +45,7 @@ function App() {
   const [busy, setBusy] = useState(false)
   const [ready, setReady] = useState(false)
   const [error, setError] = useState('')
-  const [notice, setNotice] = useState('正在连接本地观战服务…')
+  const [notice, setNotice] = useState('输入观战码后查询一次…')
   const [stale, setStale] = useState(false)
   const [updatedAt, setUpdatedAt] = useState(0)
   const [retry, setRetry] = useState(0)
@@ -96,17 +96,13 @@ function App() {
     try {
       let current = await api<ServiceStatus>('/status'); setService(current); setReady(true)
       if (action === 'connect') {
-        setNotice('正在建立观战连接…')
-        if (!current.authenticated) {
-          await api('/login', {})
-          current = await api<ServiceStatus>('/status'); setService(current)
-          if (!current.authenticated) throw new Error('登录尚未确认，请查看本地服务状态。')
-        }
-        if (hasRoom(current)) await api('/leave', {})
-        await api('/watch', { watchCode: watchCode.trim() })
-        setNotice('观战请求已发送，正在等待房间快照')
+        setNotice('正在查询观战码，连接完成后会自动关闭…')
+        if (!current.authenticated) throw new Error('本地服务尚未载入认证文件。')
+        const result = await api<Snapshot>('/query', { watchCode: watchCode.trim() })
+        setSnapshot(result); setUpdatedAt(Date.now()); setStale(false)
+        setNotice('查询完成；服务器连接已关闭')
       } else {
-        await api('/leave', {}); setNotice('已离开观战房间')
+        setNotice('一次性查询不保持房间连接')
       }
       setService(await api<ServiceStatus>('/status'))
     } catch (failure) {
@@ -119,16 +115,16 @@ function App() {
   const roomId = snapshot?.roomId ?? service?.spectator?.roomId ?? service?.roomId
   return <main className="mx-auto max-w-7xl px-5 py-8 sm:px-8 sm:py-12">
     <header className="mb-9 flex flex-wrap items-end justify-between gap-5">
-      <div><p className="eyebrow mb-3 text-teal">ASTRAL PARTY / LIVE SPECTATOR</p><h1 className="text-3xl font-bold tracking-tight sm:text-4xl">吉星派对 <span className="text-teal">·</span> 观战台</h1><p className="mt-3 text-sm text-muted">一桌四人，实时查看手牌与公开属性。</p></div>
+      <div><p className="eyebrow mb-3 text-teal">ASTRAL PARTY / LIVE SPECTATOR</p><h1 className="text-3xl font-bold tracking-tight sm:text-4xl">吉星派对 <span className="text-teal">·</span> 观战台</h1><p className="mt-3 text-sm text-muted">输入观战码，查询一次四人手牌与公开属性。</p></div>
       <div className="flex items-center gap-2 text-xs text-muted"><span className="status-dot" />官方 PVE 观战</div>
     </header>
     <section className="control-panel" aria-label="连接观战房间">
       <form className="flex flex-wrap items-end gap-3" onSubmit={event => { event.preventDefault(); if (watchCode.trim()) void runAction('connect') }}>
         <div className="min-w-48 flex-1"><label className="mb-2 block text-sm font-semibold" htmlFor="watch-code">官方观战码</label><input id="watch-code" name="watchCode" autoComplete="off" placeholder="输入房间的观战码" value={watchCode} onChange={event => setWatchCode(event.target.value)} maxLength={128} disabled={busy} aria-describedby="watch-help" /></div>
-        <button className="button-primary" disabled={busy || !watchCode.trim()} type="submit">{busy ? '处理中…' : error ? '重试连接' : '连接观战'}</button>
-        <button className="button-secondary" disabled={busy || !hasRoom(service)} onClick={() => void runAction('leave')} type="button">离开房间</button>
+        <button className="button-primary" disabled={busy || !watchCode.trim()} type="submit">{busy ? '查询中…' : error ? '重试查询' : '查询一次'}</button>
+        <button className="button-secondary" disabled={true} type="button">连接自动关闭</button>
       </form>
-      <p id="watch-help" className="mt-3 text-xs text-muted">连接时会先登录本地服务；已有观战房间会先离开，再加入输入的房间。</p>
+      <p id="watch-help" className="mt-3 text-xs text-muted">每次查询创建临时官方观战连接，获取四名玩家数据后自动退出并关闭连接。</p>
       <div className="mt-5 flex flex-wrap items-center gap-x-6 gap-y-2 border-t border-line pt-4 text-xs">
         <span className="flex items-center gap-2"><span className={`status-dot ${ready ? 'is-online' : ''}`} />本地服务{ready ? '已连接' : '连接中'}</span>
         <span>登录：{service?.authenticated ? '已认证' : service ? '未认证' : '检查中'}</span>
