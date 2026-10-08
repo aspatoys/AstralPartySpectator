@@ -69,6 +69,18 @@ docker compose up -d
 
 当前网站使用无状态一次性查询：每次 `GET /query?id=<观战码>` 创建临时账号连接，拿到四名玩家结果后自动退出并关闭 TCP，结果只返回给该次请求，服务进程不保存、不长期监听房间。`/query` 是公开接口（不需要 Bearer token）；`/status`、`/auth/import` 等管理接口仍需进程令牌。同一时间只允许一个查询，避免同一账号多连接互相踢下线。多房间并行需要多个账号/独立认证会话，不能只靠 Compose 扩容解决。
 
+## 访问统计与管理页
+
+`/admin666999` 是一个访问统计看板（统计 UA、IP、请求次数、路径、状态码、按天等，仅存于内存），需要密码：
+
+- **仅限局域网**：请求经 Cloudflare Tunnel（带 `CF-Connecting-IP` / `CF-Ray` / `X-Forwarded-For`）或来源 IP 非私有地址时，直接 `302` 回主页 `/`；只有局域网直连才能打开。
+- **密码**：环境变量 `SPECTATOR_ADMIN_PASSWORD`，未设置时默认 `hikariHIKARI666999`。生产环境务必改掉，例如在上面的 `.env` / Compose 里覆盖。
+
+```powershell
+$env:SPECTATOR_ADMIN_PASSWORD = "换成一个强密码"
+docker compose up -d
+```
+
 纯 HTTP 调用方式见 [`docs/API.md`](docs/API.md)。
 
 ## 验证

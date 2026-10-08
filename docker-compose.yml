@@ -14,6 +14,8 @@ services:
       SPECTATOR_CREDENTIAL_KEY_FILE: /data/credentials/account.key
       SPECTATOR_LISTEN: 0.0.0.0
       SPECTATOR_ALLOWED_HOSTS: ${SPECTATOR_ALLOWED_HOSTS:-0.0.0.0}
+      # Password for the LAN-only /admin666999 dashboard. Override in production.
+      SPECTATOR_ADMIN_PASSWORD: ${SPECTATOR_ADMIN_PASSWORD:-hikariHIKARI666999}
       PORT: 18743
     volumes:
       # Credentials and handoff remain runtime-only; protocol/config are built into the image.

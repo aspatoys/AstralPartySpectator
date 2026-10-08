@@ -55,6 +55,10 @@ Authorization: Bearer <token>
 | `GET` | `/ui/config` | 需 `X-Spectator-UI: 1` 头 | 返回本次进程的临时令牌 |
 | `GET` | `/status` | 是 | 认证与服务状态 |
 | `POST` | `/auth/import` | 是 | 触发认证交接（管理员） |
+| `GET` | `/admin666999` | 密码（仅局域网） | 访问统计看板 |
+| `POST` | `/admin666999` | 密码（仅局域网） | 提交管理密码 |
+
+> 除 `/admin666999` 外，所有接口都可从外网（经 Cloudflare Tunnel）访问；管理页仅限局域网，外网访问直接 `302` 回主页 `/`。
 
 ### 健康检查
 
@@ -195,6 +199,26 @@ Content-Type: application/json
 ```
 
 认证交接文件包含敏感材料。它不会通过 HTTP 返回，也不应上传到 GitHub。认证文件只应由受信任的管理员导入。
+
+### 访问统计看板（仅局域网）
+
+```http
+GET  /admin666999          # 浏览器打开，输入密码后查看
+POST /admin666999          # 表单字段 password
+```
+
+- **仅限局域网**：请求带 `CF-Connecting-IP` / `CF-Ray` / `X-Forwarded-For`（即经 Cloudflare Tunnel）或来源 IP 不是私有地址时，直接 `302` 重定向到主页 `/`。
+- **密码**：由环境变量 `SPECTATOR_ADMIN_PASSWORD` 配置，未设置时默认 `hikariHIKARI666999`（**请在生产中改掉**）。
+- 登录成功后在浏览器写入 `HttpOnly`、`SameSite=Strict`、有效期 12 小时的会话 Cookie。
+- `GET /admin666999?format=json` 返回原始统计数据（需已登录，否则 `401`）；`GET /admin666999?logout=1` 退出。
+
+统计内容（仅存于进程内存，重启即清零）：
+
+- 汇总：总请求数、局域网/外网请求数、独立 IP 数、独立 UA 数、启动时间与运行时长；
+- 分组计数：按路径、按 IP、按 User-Agent、按状态码、按天；
+- 最近请求明细：时间、来源（局域网/外网）、IP、方法、路径、状态码、UA。
+
+客户端真实 IP 优先取 `CF-Connecting-IP`，其次 `X-Forwarded-For` 首项，最后取 TCP 对端地址。为避免内存无限增长，各分组字典最多保留 2000 个键，超出归入 `(other)`。
 
 ## 错误响应
 
