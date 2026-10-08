@@ -31,8 +31,6 @@ var token=Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
 void Log(string message)=>Console.WriteLine($"[spectator] {DateTime.UtcNow:O} {message}");
 CredentialStore? credentialStore=cachePath==null?null:new CredentialStore(cachePath,keyPath);
 AuthHandoff? loadedAuth=credentialStore?.Exists==true?credentialStore.Load():null;
-SpectatorClient? client=null;
-object? lastQuerySnapshot=null;
 using var authGate=new SemaphoreSlim(1,1);
 using var queryGate=new SemaphoreSlim(1,1);
 SpectatorCatalog? catalog=dataPath==null?null:new SpectatorCatalog(protocolDirectory,dataPath);
@@ -48,8 +46,9 @@ app.Use(async(ctx,next)=>
     if(!allowedHosts.Contains("*")&&!allowedHosts.Contains("0.0.0.0")&&!allowedHosts.Contains(ctx.Request.Host.Host)){ctx.Response.StatusCode=403;return;}
     bool uiFile=ctx.Request.Path=="/"||ctx.Request.Path.StartsWithSegments("/assets")||ctx.Request.Path=="/favicon.svg";
     bool uiConfig=ctx.Request.Path=="/ui/config";
+    bool publicQuery=ctx.Request.Path=="/query";
     if(uiConfig&&(ctx.Request.Headers["X-Spectator-UI"]!="1"||ctx.Request.Headers["Sec-Fetch-Site"]=="cross-site")){ctx.Response.StatusCode=403;return;}
-    if(!uiFile&&!uiConfig&&ctx.Request.Path!="/health"&&!CryptographicOperations.FixedTimeEquals(Encoding.UTF8.GetBytes(ctx.Request.Headers.Authorization.ToString()),Encoding.UTF8.GetBytes("Bearer "+token)))
+    if(!uiFile&&!uiConfig&&ctx.Request.Path!="/health"&&!publicQuery&&!CryptographicOperations.FixedTimeEquals(Encoding.UTF8.GetBytes(ctx.Request.Headers.Authorization.ToString()),Encoding.UTF8.GetBytes("Bearer "+token)))
     {ctx.Response.StatusCode=401;await ctx.Response.WriteAsJsonAsync(new{error="unauthorized"});return;}
     try{await next(ctx);}
     catch(OperationCanceledException){if(!ctx.Response.HasStarted)ctx.Response.StatusCode=408;}
@@ -75,7 +74,6 @@ app.MapPost("/auth/import",async(HttpContext ctx)=>
     await authGate.WaitAsync(ctx.RequestAborted);
     try
     {
-        if(client!=null)throw new InvalidOperationException("Authentication already loaded; restart process to change account.");
         Directory.CreateDirectory(handoffDirectory);
         string requestPath=Path.Combine(handoffDirectory,"request.json"),responsePath=Path.Combine(handoffDirectory,"response.json");
         if(File.Exists(requestPath)||File.Exists(responsePath))throw new InvalidOperationException("Existing handoff must be inspected before use.");
@@ -100,10 +98,10 @@ app.MapPost("/auth/import",async(HttpContext ctx)=>
                         throw new InvalidDataException("Invalid resource version");
                     credentialStore?.Save(handoff);
                     loadedAuth=handoff;
-                    client=null;
                     File.Delete(responsePath);
                     Array.Clear(bytes);
-                    return Results.Json(new{status="authentication_loaded",next="Close the game before POST /login to avoid concurrent account sessions."});
+                    await ctx.Response.WriteAsJsonAsync(new{status="authentication_loaded",next="Close the game to avoid concurrent account sessions."},ctx.RequestAborted);
+                    return;
                 }
                 await Task.Delay(200,deadline.Token);
             }
@@ -113,35 +111,33 @@ app.MapPost("/auth/import",async(HttpContext ctx)=>
     }
     finally{authGate.Release();}
 });
-SpectatorClient Current()=>client??throw new InvalidOperationException("One-shot mode does not keep a live client.");
-app.MapPost("/login",()=>Results.Json(new{status=loadedAuth==null?"authentication_required":"authentication_loaded"}));
-app.MapPost("/query",async(HttpContext ctx)=>
+async Task QueryOnce(HttpContext ctx,string code)
 {
-    var code=await ReadString(ctx,"watchCode");
     await queryGate.WaitAsync(ctx.RequestAborted);
+    IResult result;
     try
     {
         if(loadedAuth==null)throw new InvalidOperationException("Authentication file is not loaded.");
         await using var oneShot=new SpectatorClient(new ProtocolMessages(protocolDirectory),loadedAuth,Log);
         var snapshot=await oneShot.QueryOnce(code,ctx.RequestAborted);
-        lastQuerySnapshot=catalog==null?snapshot:catalog.Enrich(snapshot);
-        return Results.Json(lastQuerySnapshot);
+        result=Results.Json(catalog==null?snapshot:catalog.Enrich(snapshot));
     }
     finally { queryGate.Release(); }
-});
-app.MapPost("/watch",async(HttpContext ctx)=>
-{
-    var body=await ReadString(ctx,"watchCode");await Current().Watch(body,ctx.RequestAborted);return Results.Json(Current().Status());
-});
-app.MapPost("/focus",async(HttpContext ctx)=>
-{
-    var text=await ReadString(ctx,"playerId");if(!long.TryParse(text,out var id)||id<=0)throw new ArgumentException("Invalid playerId");await Current().Focus(id,ctx.RequestAborted);return Results.Json(new{status="done"});
-});
-app.MapPost("/leave",async(HttpContext ctx)=>{await Current().Leave(ctx.RequestAborted);return Results.Json(new{status="done"});});
-app.MapGet("/state",()=>lastQuerySnapshot==null?Results.Json(new{error="state_unavailable"},statusCode:503):Results.Json(lastQuerySnapshot));
+    // Write the result explicitly: an async lambda returning IResult here would bind to the
+    // RequestDelegate overload and silently drop the body.
+    await result.ExecuteAsync(ctx);
+}
+app.MapGet("/query",(HttpContext ctx)=>QueryOnce(ctx,ReadQueryString(ctx,"id")));
+app.MapPost("/query",async(HttpContext ctx)=>await QueryOnce(ctx,await ReadString(ctx,"watchCode")));
 Console.WriteLine($"StandaloneSpectator listening on http://127.0.0.1:{port}");
-Console.WriteLine("Bearer token: "+token);
-try{await app.RunAsync();}finally{if(client!=null)await client.DisposeAsync();}
+await app.RunAsync();
+
+static string ReadQueryString(HttpContext ctx,string key)
+{
+    var value=ctx.Request.Query[key].ToString();
+    if(string.IsNullOrWhiteSpace(value)||value.Length>128||value.Any(char.IsControl)||value!=value.Trim())throw new ArgumentException($"Missing or invalid query parameter: {key}");
+    return value;
+}
 
 static async Task<string> ReadString(HttpContext ctx,string key)
 {

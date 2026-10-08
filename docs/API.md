@@ -4,10 +4,10 @@
 
 ## 工作方式
 
-当前推荐接口是一次性查询：
+当前推荐接口是无状态一次性查询，单次请求即返回完整结果：
 
 ```text
-POST /query
+GET /query?id=<观战码>
   ├─ 使用服务端认证文件创建临时 TCP 连接
   ├─ 登录官方服务器
   ├─ 提交观战码
@@ -18,11 +18,13 @@ POST /query
 
 服务端不会长期监听房间，也不会为一次查询保留游戏连接。API 同一时间只允许一个查询，避免同一账号建立多个连接互相踢下线。
 
-查询结果会保存在服务进程内存中，可通过 `GET /state` 读取最近一次结果；服务重启后结果消失。
+查询结果**只返回给发起该次请求的调用方**，服务端不保存、不共享最近一次结果；每次调用都重新连接官方服务器。
 
 ## 认证令牌
 
-浏览器或脚本先通过同源引导接口获取本次 API 进程的临时 Bearer token：
+`GET /query?id=<观战码>` 是公开接口，调用时不需要令牌，直接返回结果。
+
+其余接口（`/status`、`/auth/import` 等）需要临时 Bearer token。浏览器或脚本先通过同源引导接口获取本次 API 进程的临时令牌：
 
 ```http
 GET /ui/config
@@ -35,15 +37,24 @@ X-Spectator-UI: 1
 {"token":"<随机令牌>"}
 ```
 
-之后所有数据接口都带：
+之后需要令牌的接口都带：
 
 ```http
 Authorization: Bearer <token>
 ```
 
-`/health` 不需要令牌；生产部署建议只通过受信任的反向代理或局域网访问。不要把 token、认证缓存、`Sid`、`Extra` 或 `ConnectC2S` 内容写入日志。
+`/health` 与 `/query` 不需要令牌；生产部署建议只通过受信任的反向代理或局域网访问。`/query` 公开后任何能访问该地址的人都可以用服务端账号查询观战码，因此不要把服务直接暴露到公网。不要把 token、认证缓存、`Sid`、`Extra` 或 `ConnectC2S` 内容写入日志。
 
 ## 接口
+
+| 方法 | 路径 | 令牌 | 说明 |
+|---|---|---|---|
+| `GET` | `/health` | 否 | 进程存活检查 |
+| `GET` | `/query?id=<观战码>` | 否 | 查询观战码，单次返回结果 |
+| `POST` | `/query` | 否 | 同上，请求体 `{"watchCode":"..."}` |
+| `GET` | `/ui/config` | 需 `X-Spectator-UI: 1` 头 | 返回本次进程的临时令牌 |
+| `GET` | `/status` | 是 | 认证与服务状态 |
+| `POST` | `/auth/import` | 是 | 触发认证交接（管理员） |
 
 ### 健康检查
 
@@ -79,25 +90,45 @@ Authorization: Bearer <token>
 
 `connected=false` 是正常的：一次性查询模式只有在 `/query` 执行期间才建立官方 TCP 连接。
 
-### 查询观战码
+### 查询观战码（无状态直接查询）
+
+```http
+GET /query?id=C15782F
+```
+
+不需要令牌，单次请求直接返回结果。也支持 POST 形式，同样不需要令牌：
 
 ```http
 POST /query
-Authorization: Bearer <token>
 Content-Type: application/json
 
 {"watchCode":"C15782F"}
 ```
 
-成功返回 HTTP `200`，响应包含四名玩家：
+成功返回 HTTP `200`，响应同时包含被查询玩家自己的 `playerId`/`cards`/`handCount` 以及全部四名玩家的 `players`：
 
 ```json
 {
   "mode": "pve",
   "officialSpectating": true,
   "status": "ready",
-  "roomId": "733615",
+  "reason": null,
+  "sampledUtc": "2026-10-08T03:24:21.9145855Z",
+  "roomId": "943222",
   "playerId": "1744079",
+  "handCount": 4,
+  "cards": [
+    {
+      "cardUid": 1,
+      "cardId": 20006,
+      "purifyNum": 0,
+      "isTemp": false,
+      "battleCost": 0,
+      "name": "以毒攻毒",
+      "description": "自身立刻失去2点生命",
+      "baseCost": 0
+    }
+  ],
   "players": [
     {
       "playerId": "1744079",
@@ -111,46 +142,32 @@ Content-Type: application/json
       "attack": 1,
       "defense": 2,
       "handKnown": true,
-      "handCount": 5,
+      "handCount": 4,
       "handReason": "authoritative",
       "cards": [
         {
           "cardUid": 1,
-          "cardId": 21012,
-          "name": "对怪激光",
-          "description": "卡牌描述",
+          "cardId": 20006,
           "purifyNum": 0,
           "isTemp": false,
           "battleCost": 0,
+          "name": "以毒攻毒",
+          "description": "自身立刻失去2点生命",
           "baseCost": 0
         }
       ]
     }
-  ],
-  "sampledUtc": "2026-10-07T13:22:03.942675Z"
+  ]
 }
 ```
 
 `players` 最多四名，按 `slot` 排序。每名玩家的手牌独立判断：
 
-- `handKnown=true`：服务器提供了经过校验的完整牌面，可以读取 `cards`；
+- `handKnown=true`：服务器提供了经过校验的完整牌面（`handReason="authoritative"`），可以读取 `cards`；
 - `handKnown=false`：服务器可能只提供了数量，或者牌面被掩码/数据不完整；此时 `cards=[]`，不要推断牌面；
 - `handCount` 可以在 `handKnown=false` 时仍然有值；它只代表数量，不代表牌面可见；
 - `handReason="server_masked_or_incomplete"` 表示牌面不可用；
 - `cardUid` 是牌实例 ID，`cardId` 是卡牌定义 ID；不要用 `cardId` 去重。
-
-### 最近一次查询结果
-
-```http
-GET /state
-Authorization: Bearer <token>
-```
-
-成功返回最近一次 `/query` 的结果。没有查询结果时返回 HTTP `503`：
-
-```json
-{"error":"state_unavailable"}
-```
 
 ### 认证交接
 
@@ -174,22 +191,10 @@ Content-Type: application/json
 响应：
 
 ```json
-{"status":"authentication_loaded","next":"Close the game before POST /login to avoid concurrent account sessions."}
+{"status":"authentication_loaded","next":"Close the game to avoid concurrent account sessions."}
 ```
 
 认证交接文件包含敏感材料。它不会通过 HTTP 返回，也不应上传到 GitHub。认证文件只应由受信任的管理员导入。
-
-### 验证认证连接
-
-```http
-POST /login
-Authorization: Bearer <token>
-Content-Type: application/json
-
-{}
-```
-
-这一步只验证当前认证是否能够登录官方服务器；一次性 `/query` 会再次创建自己的临时连接。
 
 ## 错误响应
 
@@ -218,25 +223,18 @@ Content-Type: application/json
 HTTP 状态：
 
 - `200`：查询成功；
-- `400`：请求体或观战码格式错误；
-- `401`：Bearer token 缺失或失效；
+- `400`：请求体或观战码格式错误（如缺少 `id`/`watchCode`）；
+- `401`：需要令牌的接口缺失或令牌失效（`/query` 不需要令牌）；
 - `409`：官方拒绝操作或当前服务状态不适合操作；
-- `503`：没有可用查询结果、连接不可用或状态过期。
+- `503`：连接不可用或查询失败。
 
 ## PowerShell 示例
 
+直接查询，无需令牌：
+
 ```powershell
 $base = "http://192.168.31.2:18743"
-$token = (Invoke-RestMethod "$base/ui/config" -Headers @{
-  "X-Spectator-UI" = "1"
-}).token
-$headers = @{ Authorization = "Bearer $token" }
-
-$result = Invoke-RestMethod "$base/query" `
-  -Method Post `
-  -Headers $headers `
-  -ContentType "application/json" `
-  -Body (@{ watchCode = "C15782F" } | ConvertTo-Json)
+$result = Invoke-RestMethod "$base/query?id=C15782F"
 
 $result.players | ForEach-Object {
   Write-Host "$($_.slot): $($_.nick), 手牌数量=$($_.handCount), 可见=$($_.handKnown)"
@@ -250,17 +248,9 @@ $result.players | ForEach-Object {
 import requests
 
 base = "http://192.168.31.2:18743"
-token = requests.get(
-    base + "/ui/config",
-    headers={"X-Spectator-UI": "1"},
-    timeout=8,
-).json()["token"]
-headers = {"Authorization": f"Bearer {token}"}
-
-response = requests.post(
+response = requests.get(
     base + "/query",
-    headers=headers,
-    json={"watchCode": "C15782F"},
+    params={"id": "C15782F"},
     timeout=45,
 )
 response.raise_for_status()
@@ -275,3 +265,5 @@ for player in result["players"]:
 ## 安全边界
 
 纯 API 调用不会绕过服务器权限。只返回官方观战连接实际下发并通过状态机校验的数据；服务器没有提供牌面时，API 不会从旧状态、行动提示或卡牌数量推断手牌。个人认证文件和密钥不得上传到 GitHub、Docker 镜像或前端。
+
+`GET /query` 为公开接口，任何能访问服务地址的人都可以用服务端账号发起查询。要限制使用范围，请在反向代理或防火墙层做访问控制，不要把服务直接暴露到公网。

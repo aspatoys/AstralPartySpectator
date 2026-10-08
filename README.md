@@ -5,12 +5,13 @@
 ## 目录
 
 ```text
-SpectatorWeb/
+AstralPartySpectator/
 ├── src/
 │   ├── web/                 React + TypeScript + Vite + Tailwind
 │   └── api/                 ASP.NET Core .NET 8 API、协议和状态机
-├── tests/                   后续迁移的协议/状态测试
+├── data/                    只读运行时输入（protocol/config），本机开发用
 ├── deploy/Dockerfile        React 构建 + API 发布镜像
+├── docs/API.md              纯 HTTP 调用说明
 ├── docker-compose.yml       生产/单容器网站
 └── docker-compose.dev.yml   前后端热更新开发环境
 ```
@@ -64,9 +65,9 @@ docker compose up -d
 
 ## 观战范围
 
-只接受官方 PVE 观战；每个玩家单独维护手牌可用性。服务器只提供手牌数量、没有牌面时，网站显示“服务器只提供数量，牌面被遮蔽”，不会用旧快照或猜测补牌。状态过期超过 5 秒会清空前端数据。
+只接受官方 PVE 观战；每个玩家单独维护手牌可用性。服务器只提供手牌数量、没有牌面时，网站显示“服务器只提供数量，牌面被遮蔽”，不会用旧快照或猜测补牌。页面不再轮询房间快照，每次查询都重新发起独立请求。
 
-当前网站使用一次性查询：每次 `/query` 创建临时账号连接，拿到四名玩家结果后自动退出并关闭 TCP；服务进程不长期监听房间。同一时间只允许一个查询，避免同一账号多连接互相踢下线。多房间并行需要多个账号/独立认证会话，不能只靠 Compose 扩容解决。
+当前网站使用无状态一次性查询：每次 `GET /query?id=<观战码>` 创建临时账号连接，拿到四名玩家结果后自动退出并关闭 TCP，结果只返回给该次请求，服务进程不保存、不长期监听房间。`/query` 是公开接口（不需要 Bearer token）；`/status`、`/auth/import` 等管理接口仍需进程令牌。同一时间只允许一个查询，避免同一账号多连接互相踢下线。多房间并行需要多个账号/独立认证会话，不能只靠 Compose 扩容解决。
 
 纯 HTTP 调用方式见 [`docs/API.md`](docs/API.md)。
 

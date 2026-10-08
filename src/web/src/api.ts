@@ -24,11 +24,22 @@ export async function api<T>(path: string, body?: object): Promise<T> {
   if (!response.ok) {
     const detail = await response.json().catch(() => ({})) as { error?: string; serverError?: number; serverMessage?: string }
     if (response.status === 401) token = undefined
-    const messages: Record<string, string> = { state_unavailable: '正在等待房间快照。', authentication_required: '本地服务尚未载入登录信息。', operation_timeout: '操作超时，请查看服务状态后重试。', unauthorized: '访问令牌失效，请重试。' }
+    const messages: Record<string, string> = { authentication_required: '本地服务尚未载入登录信息。', operation_timeout: '操作超时，请查看服务状态后重试。', unauthorized: '访问令牌失效，请重试。' }
     throw new ApiError(response.status, `${detail.serverMessage ?? messages[detail.error ?? ''] ?? `请求失败（HTTP ${response.status}）`}`)
   }
   return response.json() as Promise<T>
 }
+
+export async function querySnapshot<T>(watchCode: string): Promise<T> {
+  const response = await fetch(`/query?id=${encodeURIComponent(watchCode)}`, { cache: 'no-store', signal: AbortSignal.timeout(35000) })
+  if (!response.ok) {
+    const detail = await response.json().catch(() => ({})) as { error?: string; serverError?: number; serverMessage?: string }
+    const messages: Record<string, string> = { operation_timeout: '操作超时，请重试。', authentication_required: '本地服务尚未载入认证文件。' }
+    throw new ApiError(response.status, `${detail.serverMessage ?? messages[detail.error ?? ''] ?? `请求失败（HTTP ${response.status}）`}`)
+  }
+  return response.json() as Promise<T>
+}
+
 export const hasRoom = (status: ServiceStatus | null) => {
   const roomId = status?.spectator?.roomId ?? status?.roomId
   return roomId != null && String(roomId) !== '0' && String(roomId) !== ''
