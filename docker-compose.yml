@@ -16,12 +16,16 @@ services:
       SPECTATOR_ALLOWED_HOSTS: ${SPECTATOR_ALLOWED_HOSTS:-0.0.0.0}
       # Password for the LAN-only /admin666999 dashboard. Override in production.
       SPECTATOR_ADMIN_PASSWORD: ${SPECTATOR_ADMIN_PASSWORD:-hikariHIKARI666999}
+      # Persist request statistics across restarts.
+      SPECTATOR_STATS_FILE: /data/stats/stats.json
       PORT: 18743
     volumes:
       # Credentials and handoff remain runtime-only; protocol/config are built into the image.
       - ${SPECTATOR_HANDOFF_DIR:-./runtime/handoff}:/data/handoff
       - spectator-credentials:/data/credentials
+      - spectator-stats:/data/stats
     restart: unless-stopped
 
 volumes:
   spectator-credentials:
+  spectator-stats:

@@ -71,10 +71,11 @@ docker compose up -d
 
 ## 访问统计与管理页
 
-`/admin666999` 是一个访问统计看板（统计 UA、IP、请求次数、路径、状态码、按天等，仅存于内存），需要密码：
+`/admin666999` 是一个访问统计看板（统计 UA、IP、请求次数、路径、状态码、按天等），需要密码：
 
 - **仅限局域网**：请求经 Cloudflare Tunnel（带 `CF-Connecting-IP` / `CF-Ray` / `X-Forwarded-For`）或来源 IP 非私有地址时，直接 `302` 回主页 `/`；只有局域网直连才能打开。
-- **密码**：环境变量 `SPECTATOR_ADMIN_PASSWORD`，未设置时默认 `hikariHIKARI666999`。生产环境务必改掉，例如在上面的 `.env` / Compose 里覆盖。
+- **密码**：环境变量 `SPECTATOR_ADMIN_PASSWORD`，未设置时默认 `hikariHIKARI666999`。生产环境务必改掉。
+- **持久化**：独立运行 API 时，设置 `SPECTATOR_STATS_FILE` 指向可写文件；不设置则仅存于内存。Compose 已设置为 `/data/stats/stats.json`，并挂载 `spectator-stats` 卷。启动时载入，每 30 秒及正常退出时落盘；强制终止最多丢失最近 30 秒的数据。
 
 ```powershell
 $env:SPECTATOR_ADMIN_PASSWORD = "换成一个强密码"

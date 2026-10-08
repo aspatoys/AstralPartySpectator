@@ -38,7 +38,8 @@ const string AdminPath="/admin666999";
 const string AdminCookie="spectator_admin";
 string adminPassword=Environment.GetEnvironmentVariable("SPECTATOR_ADMIN_PASSWORD") is { Length: >0 } configuredPassword?configuredPassword:"hikariHIKARI666999";
 string adminSession=Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
-var stats=new StatsCollector();
+string statsFile=Environment.GetEnvironmentVariable("SPECTATOR_STATS_FILE") ?? "";
+var stats=new StatsCollector(statsFile,Log);
 var builder=WebApplication.CreateBuilder(new WebApplicationOptions{Args=Array.Empty<string>(),WebRootPath=webPath});
 builder.Logging.ClearProviders();
 builder.WebHost.ConfigureKestrel(k=>{k.Listen(IPAddress.Parse(listen),port);k.Limits.MaxRequestBodySize=4096;});
@@ -175,7 +176,23 @@ async Task AdminPost(HttpContext ctx)
 app.MapGet(AdminPath,AdminGet);
 app.MapPost(AdminPath,AdminPost);
 Console.WriteLine($"StandaloneSpectator listening on http://127.0.0.1:{port}");
-await app.RunAsync();
+if(statsFile.Length>0)Log($"stats persistence enabled: {statsFile}");
+using var statsFlush=new CancellationTokenSource();
+var statsFlushLoop=Task.Run(async()=>
+{
+    while(!statsFlush.IsCancellationRequested)
+    {
+        try{await Task.Delay(TimeSpan.FromSeconds(30),statsFlush.Token);}catch(OperationCanceledException){return;}
+        stats.Save();
+    }
+});
+try{await app.RunAsync();}
+finally
+{
+    statsFlush.Cancel();
+    try{await statsFlushLoop;}catch{}
+    stats.Save();
+}
 
 static string ReadQueryString(HttpContext ctx,string key)
 {
@@ -284,7 +301,7 @@ document.getElementById('app').innerHTML = `
 <div class="card"><div class="v">${D.externalRequests}</div><div class="k">外网请求</div></div>
 <div class="card"><div class="v">${Math.floor(D.uptimeSeconds/3600)}h${Math.floor(D.uptimeSeconds%3600/60)}m</div><div class="k">运行时长</div></div>
 </div>
-<p style="color:#8b949e;font-size:12px">启动于 ${since(D.startedUtc)} · 数据仅在内存中，重启即清零</p>
+<p style="color:#8b949e;font-size:12px">启动于 ${since(D.startedUtc)}${D.firstSeenUtc?' · 数据始于 '+since(D.firstSeenUtc):''} · ${D.persisted?'已持久化到 '+esc(D.statsFile):'仅内存，重启清零'}</p>
 <div class="grid2">${kv('按路径',D.byPath)}${kv('按 IP',D.byIp)}</div>
 <div class="grid2">${kv('按 User-Agent',D.byUserAgent)}${kv('按状态码',D.byStatus)}</div>
 ${kv('按天',D.byDay)}
