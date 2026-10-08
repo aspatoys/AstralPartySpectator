@@ -10,7 +10,9 @@ pnpm check
 pnpm build
 ```
 
-生产产物写入 `dist/`，由 StandaloneSpectator 的 ASP.NET 服务在 `http://127.0.0.1:18743/` 同源提供（Docker 镜像会把 `dist` 复制进 `wwwroot`）。构建不会启动常驻服务器。开发时可运行 `pnpm dev`，Vite 会把 API 请求代理到 18743；正式使用应打开 ASP.NET 服务的地址。
+生产产物写入 `dist/`，由 StandaloneSpectator 的 ASP.NET 服务在 `http://127.0.0.1:18743/` 同源提供（Docker 镜像会把 `dist` 复制进 `wwwroot`）。仓库中的 `src/api/wwwroot/` 是本地直接运行 API 时使用的已构建页面；修改前端后也要将新的 `dist/` 内容同步到这里。构建不会启动常驻服务器。开发时可运行 `pnpm dev`，Vite 会把 API 请求代理到 18743；正式使用应打开 ASP.NET 服务的地址。
+
+卡面源文件保存在 `src/assets/cards/`，来自 `StarEngine/Grouped/卡面`；页面按 `UT_HandCard_<卡牌 ID>.png` 匹配并合并同 ID 的手牌，缺图时使用服务提供的图标或 ID。页眉图片保存在 `src/assets/UT_Item_PlayerPhoto_70902.png`。
 
 ## API 约定
 

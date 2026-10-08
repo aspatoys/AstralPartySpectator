@@ -1,7 +1,21 @@
 import React, { useEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
-import { api, querySnapshot, ApiError, type Player, type ServiceStatus, type Snapshot } from './api'
+import { api, querySnapshot, ApiError, type HandCard, type Player, type ServiceStatus, type Snapshot } from './api'
+import logo from './assets/UT_Item_PlayerPhoto_70902.png'
 import './style.css'
+
+const cardArt = import.meta.glob('./assets/cards/UT_HandCard_*.png', { eager: true, query: '?url', import: 'default' }) as Record<string, string>
+
+function groupCards(cards: HandCard[]) {
+  const groups = new Map<string, { card: HandCard; count: number }>()
+  for (const card of cards) {
+    const id = String(card.cardId)
+    const group = groups.get(id)
+    if (group) group.count++
+    else groups.set(id, { card, count: 1 })
+  }
+  return [...groups.values()]
+}
 
 const readableError = (error: unknown) => error instanceof Error ? error.message : '连接失败，请重试。'
 
@@ -27,14 +41,23 @@ function PlayerPanel({ player, position }: { player?: Player; position: number }
     <div className="mb-3 mt-6 flex items-center justify-between"><h3 className="text-sm font-semibold">手牌</h3><span className="text-xs text-muted">{player?.handCount != null ? `${player.handCount} 张` : '数量未知'}</span></div>
     {!handKnown ? <div className="empty-hand"><span aria-hidden="true" className="empty-symbol">◇</span><p>{player ? '服务器未提供这位玩家的手牌' : '尚未收到玩家数据'}</p><p className="mt-1 text-xs">{player ? '手牌被遮蔽或暂时不可用' : '不会用示例卡牌填充'}</p></div>
       : player.cards.length === 0 ? <div className="empty-hand"><p>{player.handCount === 0 ? '当前没有手牌' : '等待手牌明细'}</p></div>
-      : <ul className="grid gap-2 sm:grid-cols-2">{player.cards.map((card, index) => <li key={`${card.cardUid}-${index}`} className="hand-card">
-        <div className="flex items-start gap-3">
-          {card.iconUrl ? <img className="card-icon" src={card.iconUrl} alt="" loading="lazy" onError={event => { event.currentTarget.style.display = 'none' }} /> : <span className="card-id" aria-hidden="true">牌</span>}
-          <div className="min-w-0 flex-1"><p className="font-semibold text-sm">{card.name || `卡牌 #${card.cardId}`}</p><p className="mt-1 text-xs text-muted">ID {card.cardId}{card.battleCost != null ? ` · 战斗消耗 ${card.battleCost}` : ''}</p></div>
-        </div>
-        {card.description && <p className="mt-3 whitespace-pre-line text-xs leading-relaxed text-muted">{card.description}</p>}
-        {(card.isTemp || (card.purifyNum ?? 0) > 0) && <div className="mt-2 flex gap-2 text-xs text-teal">{card.isTemp && <span>临时卡</span>}{(card.purifyNum ?? 0) > 0 && <span>净化 {card.purifyNum}</span>}</div>}
-      </li>)}</ul>}
+      : <ul className="grid gap-3 grid-cols-2 sm:grid-cols-3">{groupCards(player.cards).map(({ card, count }) => {
+        const art = cardArt[`./assets/cards/UT_HandCard_${card.cardId}.png`]
+        return <li key={String(card.cardId)} className="hand-card" aria-label={`${card.name || `卡牌 ${card.cardId}`}，${count} 张`}>
+          <div className="card-face">
+            {art ? <img className="card-art" src={art} alt="" loading="lazy" />
+              : card.iconUrl ? <img className="card-art" src={card.iconUrl} alt="" loading="lazy" onError={event => { event.currentTarget.style.display = 'none' }} />
+              : <span className="card-art-missing" aria-hidden="true">卡牌 #{card.cardId}</span>}
+            {count > 1 && <span className="card-count" aria-label={`${count} 张`}>×{count}</span>}
+            <div className="card-face-label"><strong>{card.name || `卡牌 #${card.cardId}`}</strong></div>
+          </div>
+          <div className="card-details">
+            <p className="text-xs text-muted">ID {card.cardId}{card.battleCost != null ? ` · 战斗消耗 ${card.battleCost}` : ''}</p>
+            {card.description && <p className="mt-2 whitespace-pre-line text-xs leading-relaxed text-muted">{card.description}</p>}
+            {(card.isTemp || (card.purifyNum ?? 0) > 0) && <div className="mt-2 flex flex-wrap gap-2 text-xs text-teal">{card.isTemp && <span>临时卡</span>}{(card.purifyNum ?? 0) > 0 && <span>净化 {card.purifyNum}</span>}</div>}
+          </div>
+        </li>
+      })}</ul>}
   </article>
 }
 
@@ -81,7 +104,7 @@ function App() {
   const roomId = snapshot?.roomId
   return <main className="mx-auto max-w-7xl px-5 py-8 sm:px-8 sm:py-12">
     <header className="mb-9 flex flex-wrap items-end justify-between gap-5">
-      <div><p className="eyebrow mb-3 text-teal">ASTRAL PARTY / LIVE SPECTATOR</p><h1 className="text-3xl font-bold tracking-tight sm:text-4xl">吉星派对 <span className="text-teal">·</span> 观战台</h1><p className="mt-3 text-sm text-muted">输入观战码，直接查询四人手牌与公开属性。</p></div>
+      <div className="flex items-center gap-4"><img className="site-logo" src={logo} alt="" /><div><p className="eyebrow mb-3 text-teal">ASTRAL PARTY / LIVE SPECTATOR</p><h1 className="text-3xl font-bold tracking-tight sm:text-4xl">吉星派对 <span className="text-teal">·</span> 观战台</h1><p className="mt-3 text-sm text-muted">输入观战码，直接查询四人手牌与公开属性。</p></div></div>
       <div className="flex items-center gap-2 text-xs text-muted"><span className="status-dot" />官方 PVE 观战</div>
     </header>
     <section className="control-panel" aria-label="查询观战房间">

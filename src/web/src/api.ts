@@ -31,10 +31,10 @@ export async function api<T>(path: string, body?: object): Promise<T> {
 }
 
 export async function querySnapshot<T>(watchCode: string): Promise<T> {
-  const response = await fetch(`/query?id=${encodeURIComponent(watchCode)}`, { cache: 'no-store', signal: AbortSignal.timeout(35000) })
+  const response = await fetch(`/query?id=${encodeURIComponent(watchCode)}`, { cache: 'no-store', signal: AbortSignal.timeout(90000) })
   if (!response.ok) {
     const detail = await response.json().catch(() => ({})) as { error?: string; serverError?: number; serverMessage?: string }
-    const messages: Record<string, string> = { operation_timeout: '操作超时，请重试。', authentication_required: '本地服务尚未载入认证文件。' }
+    const messages: Record<string, string> = { operation_timeout: '操作超时，请重试。', authentication_required: '本地服务尚未载入认证文件。', query_busy: '查询人数较多，请稍后重试。', rate_limited: '查询过于频繁，请稍后重试。' }
     throw new ApiError(response.status, `${detail.serverMessage ?? messages[detail.error ?? ''] ?? `请求失败（HTTP ${response.status}）`}`)
   }
   return response.json() as Promise<T>

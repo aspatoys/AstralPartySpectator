@@ -8,7 +8,8 @@
 AstralPartySpectator/
 ├── src/
 │   ├── web/                 React + TypeScript + Vite + Tailwind
-│   └── api/                 ASP.NET Core .NET 8 API、协议和状态机
+│   └── api/                 ASP.NET Core .NET 8 MVC Controllers、服务、协议和状态机
+├── scripts/query-load.py    有界的每秒一次观战查询检查
 ├── data/                    只读运行时输入（protocol/config），本机开发用
 ├── deploy/Dockerfile        React 构建 + API 发布镜像
 ├── docs/API.md              纯 HTTP 调用说明
@@ -67,7 +68,7 @@ docker compose up -d
 
 只接受官方 PVE 观战；每个玩家单独维护手牌可用性。服务器只提供手牌数量、没有牌面时，网站显示“服务器只提供数量，牌面被遮蔽”，不会用旧快照或猜测补牌。页面不再轮询房间快照，每次查询都重新发起独立请求。
 
-当前网站使用无状态一次性查询：每次 `GET /query?id=<观战码>` 创建临时账号连接，拿到四名玩家结果后自动退出并关闭 TCP，结果只返回给该次请求，服务进程不保存、不长期监听房间。`/query` 是公开接口（不需要 Bearer token）；`/status`、`/auth/import` 等管理接口仍需进程令牌。同一时间只允许一个查询，避免同一账号多连接互相踢下线。多房间并行需要多个账号/独立认证会话，不能只靠 Compose 扩容解决。
+当前网站使用无状态一次性查询：每次 `GET /query?id=<观战码>` 创建临时账号连接，拿到四名玩家结果后自动退出并关闭 TCP，结果只返回给该次请求，服务进程不保存、不长期监听房间。`/query` 是公开接口（不需要 Bearer token）；`/status`、`/auth/import` 等管理接口仍需进程令牌。同一时间只允许一个查询，另外最多两个请求等待（不超过 10 秒）；全体用户的查询至少间隔 1 秒，过快返回 `429`。多房间并行需要多个账号/独立认证会话，不能只靠 Compose 扩容解决。API 路由放在 `src/api/Controllers/`，认证、查询队列和统计持久化放在服务/中间件中，`Program.cs` 只负责配置和注册。
 
 ## 访问统计与管理页
 
@@ -95,3 +96,5 @@ corepack pnpm --dir src\web run check
 corepack pnpm --dir src\web run build
 docker compose config
 ```
+
+已认证的实例可用 `python scripts/query-load.py --url http://127.0.0.1:18743 --code <观战码> --count 8` 做有界的每秒一次检查；脚本只打印响应状态、耗时和结果类别，不打印玩家快照。
