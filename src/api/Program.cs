@@ -47,6 +47,7 @@ builder.Services.AddHostedService<StatsFlushService>();
 builder.Services.AddControllers();
 
 var app = builder.Build();
+app.Lifetime.ApplicationStopped.Register(stats.Dispose);
 app.UseMiddleware<ApiRequestMiddleware>();
 app.UseDefaultFiles();
 app.UseStaticFiles(new StaticFileOptions

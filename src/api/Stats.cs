@@ -4,7 +4,7 @@ namespace StandaloneSpectator;
 /// Request statistics for the admin dashboard. When a file path is supplied the counters and the
 /// recent-request feed are persisted there (loaded on startup, flushed periodically and on exit).
 /// </summary>
-public sealed partial class StatsCollector
+public sealed partial class StatsCollector : IDisposable
 {
     public sealed record Entry(DateTime Utc, string Ip, string Method, string Path, int Status, string UserAgent, bool External);
 
@@ -30,6 +30,7 @@ public sealed partial class StatsCollector
         this.filePath = string.IsNullOrWhiteSpace(filePath) ? null : filePath;
         this.log = log;
         Load();
+        InitializeHistory();
     }
 
     public void Record(HttpContext ctx, int status)
@@ -51,8 +52,10 @@ public sealed partial class StatsCollector
             Bump(byStatus, status.ToString());
             Bump(byDay, now.ToString("yyyy-MM-dd"));
             Bump(byHour, now.ToString("yyyy-MM-dd HH:00"));
-            recent.Enqueue(new Entry(now, ip, ctx.Request.Method, path, status, Clip(ua, 200), ext));
+            var entry = new Entry(now, Clip(ip, 200), Clip(ctx.Request.Method, 32), Clip(path, 2048), status, Clip(ua, 200), ext);
+            recent.Enqueue(entry);
             while (recent.Count > RecentMax) recent.Dequeue();
+            AppendHistory(entry);
         }
     }
 

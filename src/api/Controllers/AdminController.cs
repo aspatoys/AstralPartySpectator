@@ -33,6 +33,18 @@ public sealed class AdminController : ControllerBase
         ? new JsonResult(stats.Snapshot())
         : new JsonResult(new { error = "unauthorized" }) { StatusCode = 401 };
 
+    [HttpGet("api/requests")]
+    public IActionResult Requests([FromQuery] string query = "", [FromQuery] string ip = "", [FromQuery] string ua = "",
+        [FromQuery] string source = "all", [FromQuery] string status = "", [FromQuery] string path = "",
+        [FromQuery] string method = "", [FromQuery] string sort = "time", [FromQuery] bool desc = true,
+        [FromQuery] int page = 1, [FromQuery] int pageSize = 20)
+    {
+        if (!Authenticated()) return new JsonResult(new { error = "unauthorized" }) { StatusCode = 401 };
+        try { return new JsonResult(stats.SearchRequests(query ?? "", ip ?? "", ua ?? "", source ?? "all",
+            status ?? "", path ?? "", method ?? "", sort ?? "time", desc, page, pageSize)); }
+        catch (ArgumentException) { return new JsonResult(new { error = "invalid_filters" }) { StatusCode = 400 }; }
+    }
+
     [HttpPost("logout")]
     public IActionResult Logout()
     {

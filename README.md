@@ -73,11 +73,11 @@ docker compose up -d
 
 ## 访问统计与管理页
 
-`/admin666999` 是独立构建的 React 访问统计看板，可查看趋势曲线、来源比例、路径和状态分布，并筛选最近请求明细的 IP、UA、外网/局域网等条件；无需在 C# 中维护 HTML。登录后通过 `/admin666999/api/stats` 读取统计，需要密码：
+`/admin666999` 是独立构建的 React 访问统计看板，可查看趋势曲线、来源比例、路径和状态分布，并对持久化请求历史按 IP、UA、外网/局域网等条件搜索与分页；无需在 C# 中维护 HTML。登录后通过 `/admin666999/api/stats` 读取累计统计、`/admin666999/api/requests` 查询明细，需要密码：
 
 - **仅限局域网**：请求经 Cloudflare Tunnel（带 `CF-Connecting-IP` / `CF-Ray` / `X-Forwarded-For`）或来源 IP 非私有地址时，直接 `302` 回主页 `/`；只有局域网直连才能打开。
 - **密码**：环境变量 `SPECTATOR_ADMIN_PASSWORD`，未设置时默认 `hikariHIKARI666999`。生产环境务必改掉。
-- **持久化**：独立运行 API 时，设置 `SPECTATOR_STATS_FILE` 指向可写文件；不设置则仅存于内存。Compose 已设置为 `/data/stats/stats.json`，并挂载 `spectator-stats` 卷。启动时载入，每 30 秒及正常退出时落盘；强制终止最多丢失最近 30 秒的数据。
+- **持久化**：独立运行 API 时，设置 `SPECTATOR_STATS_FILE` 指向可写文件；不设置则仅存于内存。Compose 已设置为 `/data/stats/stats.json`，并挂载 `spectator-stats` 卷。累计计数定期落盘，请求明细另存于同目录的可搜索数据库。首次升级可迁移旧文件保留的最多 300 条请求；更早的明细无法从旧版累计计数还原。
 
 ```powershell
 $env:SPECTATOR_ADMIN_PASSWORD = "换成一个强密码"

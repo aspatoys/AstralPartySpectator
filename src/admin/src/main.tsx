@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react'
+import React, { useCallback, useEffect, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import './style.css'
 
@@ -13,6 +13,7 @@ type Snapshot = {
 }
 type SortKey = keyof Entry
 type Source = 'all' | 'lan' | 'external'
+type RequestPage = { total: number; page: number; pageSize: number; rows: Entry[]; searchableTotal?: number; historyStartsUtc?: string | null }
 const dateTime = (value: string | null) => value && !Number.isNaN(Date.parse(value))
   ? new Date(value).toLocaleString('zh-CN', { hour12: false }) : '暂无记录'
 const duration = (seconds: number) => {
@@ -23,6 +24,18 @@ const duration = (seconds: number) => {
 }
 const percent = (part: number, total: number) => total ? `${(part / total * 100).toFixed(1)}%` : '0%'
 const statusTone = (status: number) => status >= 500 ? 'error' : status >= 400 ? 'warning' : status >= 300 ? 'info' : 'success'
+const sourceLabel = (external: boolean) => external ? '外网' : '局域网'
+const clientLabel = (agent: string) => {
+  if (!agent) return '未知客户端'
+  if (/Edg(?:e|A|iOS)?\//i.test(agent)) return 'Edge'
+  if (/OPR\/|Opera\//i.test(agent)) return 'Opera'
+  if (/Firefox\/|FxiOS\//i.test(agent)) return 'Firefox'
+  if (/Chrome\/|CriOS\//i.test(agent)) return 'Chrome'
+  if (/Safari\//i.test(agent)) return 'Safari'
+  if (/curl\//i.test(agent)) return 'curl'
+  if (/(?:bot|crawler|spider)/i.test(agent)) return '爬虫'
+  return agent.split(/[\s/]/)[0] || '未知客户端'
+}
 
 function Icon({ name, size = 20 }: { name: 'spark' | 'refresh' | 'logout' | 'arrow' | 'search' | 'lock'; size?: number }) {
   const paths = {
@@ -65,7 +78,7 @@ function Login({ failed }: { failed: boolean }) {
 }
 
 function Trend({ values, period }: { values: Count[]; period: 'hour' | 'day' }) {
-  const width = 760, height = 220, left = 12, right = 12, top = 18, bottom = 30
+  const width = 760, height = 220, left = 48, right = 20, top = 22, bottom = 22
   const max = Math.max(1, ...values.map(v => v.count))
   const x = (i: number) => left + i * (width - left - right) / Math.max(1, values.length - 1)
   const y = (value: number) => height - bottom - value / max * (height - top - bottom)
@@ -78,10 +91,10 @@ function Trend({ values, period }: { values: Count[]; period: 'hour' | 'day' }) 
         <title id="trend-title">{period === 'hour' ? '按小时' : '按天'}请求趋势</title>
         <desc id="trend-desc">从 {first.key} 至 {last.key}，共 {number.format(values.reduce((sum, v) => sum + v.count, 0))} 次请求，最高单期 {number.format(max)} 次。下方可展开完整数据表。</desc>
         <defs><linearGradient id="trend-fill" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stopColor="#78bfae" stopOpacity=".3" /><stop offset="100%" stopColor="#78bfae" stopOpacity="0" /></linearGradient></defs>
-        {[0, .5, 1].map(frac => <line key={frac} x1="0" y1={y(max * frac)} x2={width} y2={y(max * frac)} stroke="#dce6e3" strokeDasharray="4 6" />)}
+        {[0, .5, 1].map(frac => <g key={frac}><line x1={left} y1={y(max * frac)} x2={width - right} y2={y(max * frac)} stroke="#dce6e3" strokeDasharray="4 6" /><text x={left - 8} y={y(max * frac) + 4} textAnchor="end" fontSize="12" fill="#536c76">{number.format(Math.round(max * frac))}</text></g>)}
         <polygon points={`${left},${height - bottom} ${points} ${x(values.length - 1)},${height - bottom}`} fill="url(#trend-fill)" />
         <polyline points={points} fill="none" stroke="#258c7d" strokeWidth="3" vectorEffect="non-scaling-stroke" strokeLinejoin="round" strokeLinecap="round" />
-        {values.length === 1 && <circle cx={x(0)} cy={y(values[0].count)} r="5" fill="#258c7d" />}
+        {values.map((v, i) => <circle key={`${v.key}-${i}`} cx={x(i)} cy={y(v.count)} r={values.length > 48 ? 4 : 6} fill="transparent" stroke="transparent" strokeWidth="8"><title>{v.key}：{number.format(v.count)} 次请求</title></circle>)}
       </svg>
       <div className="chart-axis"><span>{label(first.key)}</span><span>{label(last.key)}</span></div>
       <details className="chart-details"><summary>查看完整趋势数据</summary><div className="detail-scroll"><table><thead><tr><th scope="col">时间</th><th scope="col" className="num">请求数</th></tr></thead><tbody>{values.map(v => <tr key={v.key}><td>{v.key}</td><td className="num">{number.format(v.count)}</td></tr>)}</tbody></table></div></details>
@@ -96,41 +109,69 @@ function Ranked({ title, rows, total, color, limit = 6 }: { title: string; rows:
     <div className="panel-head"><div><p className="eyebrow">BREAKDOWN</p><h2>{title}</h2></div><span className="count-badge">{rows.length} 项</span></div>
     {rows.length === 0 ? <p className="empty-state">暂无记录</p> : <>
       <ol className="rank-list">{shown.map(row => <li key={row.key}>
-        <div className="rank-info"><span className="rank-key" title={row.key}>{row.key}</span><span className="rank-value">{number.format(row.count)} <small>{percent(row.count, total)}</small></span></div>
+        <div className="rank-info"><span className="rank-key" title={row.key}>{row.key || '（空）'}</span><span className="rank-value">{number.format(row.count)} <small>{percent(row.count, total)}</small></span></div>
         <div className="bar-track" aria-hidden="true"><span style={{ width: `${Math.min(100, row.count / Math.max(1, rows[0].count) * 100)}%`, background: color }} /></div>
+        {title === '客户端 User-Agent' && <details className="rank-detail"><summary>查看完整 User-Agent</summary><div>{row.key || '（空）'}</div></details>}
       </li>)}</ol>
       {rows.length > limit && <button className="text-button" type="button" onClick={() => setExpanded(!expanded)} aria-expanded={expanded}>{expanded ? '收起' : `查看全部 ${rows.length} 项`}</button>}
     </>}
   </section>
 }
 
-function Recent({ entries }: { entries: Entry[] }) {
+function StatusChart({ rows, total }: { rows: Count[]; total: number }) {
+  return <section className="panel status-panel" aria-labelledby="status-heading">
+    <div className="panel-head"><div><p className="eyebrow">RESPONSE MIX</p><h2 id="status-heading">状态分布</h2></div><span className="count-badge">{number.format(total)} 次请求</span></div>
+    {rows.length === 0 ? <p className="empty-state">暂无状态数据</p> : <div className="status-chart" role="list" aria-label="按状态码统计的请求分布">{rows.map(row => <div className="status-chart-row" role="listitem" key={row.key} title={`${row.key}：${number.format(row.count)} 次，${percent(row.count, total)}`}>
+      <span className={`status-pill ${statusTone(Number(row.key))}`}>{row.key}</span>
+      <div className="status-bar" aria-hidden="true"><span className={statusTone(Number(row.key))} style={{ width: percent(row.count, total) }} /></div>
+      <strong>{number.format(row.count)} <small>{percent(row.count, total)}</small></strong>
+    </div>)}</div>}
+  </section>
+}
+
+function Recent({ refreshKey }: { refreshKey: Snapshot }) {
   const [ip, setIp] = useState(''), [ua, setUa] = useState(''), [text, setText] = useState('')
   const [source, setSource] = useState<Source>('all'), [sort, setSort] = useState<SortKey>('time'), [desc, setDesc] = useState(true), [page, setPage] = useState(1)
-  const filtered = useMemo(() => entries.filter(row =>
-    row.ip.toLocaleLowerCase().includes(ip.trim().toLocaleLowerCase()) &&
-    row.userAgent.toLocaleLowerCase().includes(ua.trim().toLocaleLowerCase()) &&
-    (source === 'all' || (source === 'external') === row.external) &&
-    (`${row.status} ${row.path}`).toLocaleLowerCase().includes(text.trim().toLocaleLowerCase())
-  ).sort((a, b) => {
-    const av = a[sort], bv = b[sort]
-    const comparison = typeof av === 'number' && typeof bv === 'number' ? av - bv : String(av).localeCompare(String(bv), 'zh-CN', { numeric: true })
-    return desc ? -comparison : comparison
-  }), [entries, ip, ua, source, text, sort, desc])
-  const perPage = 10, pages = Math.max(1, Math.ceil(filtered.length / perPage))
-  const current = Math.min(page, pages)
-  const visible = filtered.slice((current - 1) * perPage, current * perPage)
-  const changeSort = (key: SortKey) => { if (sort === key) setDesc(!desc); else { setSort(key); setDesc(key === 'time') }; setPage(1) }
+  const [expandedRow, setExpandedRow] = useState<number | null>(null)
+  const [result, setResult] = useState<RequestPage | null>(null)
+  const [loading, setLoading] = useState(true), [error, setError] = useState<string | null>(null)
+  const [retry, setRetry] = useState(0)
+  const resetView = () => { setPage(1); setExpandedRow(null) }
+  const clearFilters = () => { setText(''); setIp(''); setUa(''); setSource('all'); resetView() }
+  const hasFilters = !!(text || ip || ua || source !== 'all')
+  const changeSort = (key: SortKey) => { if (sort === key) setDesc(!desc); else { setSort(key); setDesc(key === 'time') }; resetView() }
+  useEffect(() => {
+    const controller = new AbortController()
+    setLoading(true); setError(null); setResult(null)
+    const timer = window.setTimeout(async () => {
+      const params = new URLSearchParams({ query: text.trim(), ip: ip.trim(), ua: ua.trim(), source, sort, desc: String(desc), page: String(page), pageSize: '20' })
+      try {
+        const response = await fetch(`${ROOT}/api/requests?${params}`, { credentials: 'same-origin', cache: 'no-store', signal: controller.signal })
+        if (!response.ok) throw new Error(`HTTP ${response.status}`)
+        const next = await response.json() as RequestPage
+        const lastPage = Math.max(1, Math.ceil(next.total / next.pageSize))
+        if (page > lastPage) { setPage(lastPage); return }
+        setResult(next)
+      } catch (cause) {
+        if (!controller.signal.aborted) setError(`请求记录加载失败：${cause instanceof Error ? cause.message : '网络异常'}`)
+      } finally { if (!controller.signal.aborted) setLoading(false) }
+    }, 250)
+    return () => { controller.abort(); window.clearTimeout(timer) }
+  }, [text, ip, ua, source, sort, desc, page, refreshKey, retry])
+  const pages = Math.max(1, Math.ceil((result?.total ?? 0) / (result?.pageSize || 20)))
+  const current = result?.page ?? page
+  const visible = result?.rows ?? []
   const heading = (label: string, key: SortKey) => <button type="button" className="sort-button" onClick={() => changeSort(key)} aria-label={`按${label}排序${sort === key ? `，当前${desc ? '降序' : '升序'}` : ''}`}>{label}<span aria-hidden="true">{sort === key ? desc ? ' ↓' : ' ↑' : ' ↕'}</span></button>
   return <section className="panel recent-panel" aria-labelledby="recent-title">
-    <div className="panel-head"><div><p className="eyebrow">REQUEST LOG</p><h2 id="recent-title">最近请求</h2></div><span className="count-badge">{filtered.length} / {entries.length} 条</span></div>
-    <p className="section-note">仅筛选与排序快照中的最近 {entries.length} 条请求；顶部统计、趋势和分布为全量累计数据。</p>
-    <div className="filters">
-      <label>IP 地址<input type="search" value={ip} onChange={e => { setIp(e.target.value); setPage(1) }} placeholder="筛选 IP" /></label>
-      <label>User-Agent<input type="search" value={ua} onChange={e => { setUa(e.target.value); setPage(1) }} placeholder="筛选设备或浏览器" /></label>
-      <label>来源<select value={source} onChange={e => { setSource(e.target.value as Source); setPage(1) }}><option value="all">全部来源</option><option value="lan">局域网</option><option value="external">外网</option></select></label>
-      <label>状态 / 路径<div className="search-field"><Icon name="search" size={16} /><input type="search" value={text} onChange={e => { setText(e.target.value); setPage(1) }} placeholder="如 404 或 /api" /></div></label>
-    </div>
+    <div className="panel-head"><div><p className="eyebrow">REQUEST LOG</p><h2 id="recent-title">请求记录</h2></div><span className="count-badge" role="status" aria-live="polite">{loading ? '查询中…' : error ? '加载失败' : `${number.format(result?.total ?? 0)} 条匹配`}</span></div>
+    <p className="section-note history-note">可检索 {result?.searchableTotal == null ? '已保存的' : `${number.format(result.searchableTotal)} 条`}请求记录；累计统计包含 {number.format(refreshKey.totalRequests)} 次请求。{result?.historyStartsUtc && ` 可检索记录始于 ${dateTime(result.historyStartsUtc)}。`}早期未保存的请求无法回溯检索。</p>
+    <div className="filter-toolbar"><label className="main-search">搜索请求<div className="search-field"><Icon name="search" size={16} /><input type="search" value={text} onChange={e => { setText(e.target.value); resetView() }} placeholder="搜索 IP、User-Agent、方法、路径、状态或来源" /></div></label><button className="clear-button" type="button" disabled={!hasFilters} onClick={clearFilters}>清除筛选</button></div>
+    <details className="advanced-filters"><summary>高级筛选{hasFilters && (ip || ua || source !== 'all') ? ' · 已启用' : ''}</summary><div className="filters">
+      <label>IP 地址<input type="search" value={ip} onChange={e => { setIp(e.target.value); resetView() }} placeholder="筛选 IP" /></label>
+      <label>User-Agent<input type="search" value={ua} onChange={e => { setUa(e.target.value); resetView() }} placeholder="筛选完整 UA" /></label>
+      <label>来源<select value={source} onChange={e => { setSource(e.target.value as Source); resetView() }}><option value="all">全部来源</option><option value="lan">局域网</option><option value="external">外网</option></select></label>
+    </div></details>
+    <p className="table-hint">表格可横向滚动；点击“详情”查看完整请求信息。</p>
     <div className="table-scroll"><table className="request-table"><thead><tr>
       <th scope="col" aria-sort={sort === 'time' ? desc ? 'descending' : 'ascending' : 'none'}>{heading('时间', 'time')}</th>
       <th scope="col" aria-sort={sort === 'external' ? desc ? 'descending' : 'ascending' : 'none'}>{heading('来源', 'external')}</th>
@@ -139,14 +180,16 @@ function Recent({ entries }: { entries: Entry[] }) {
       <th scope="col" aria-sort={sort === 'path' ? desc ? 'descending' : 'ascending' : 'none'}>{heading('路径', 'path')}</th>
       <th scope="col" aria-sort={sort === 'status' ? desc ? 'descending' : 'ascending' : 'none'}>{heading('状态', 'status')}</th>
       <th scope="col" aria-sort={sort === 'userAgent' ? desc ? 'descending' : 'ascending' : 'none'}>{heading('User-Agent', 'userAgent')}</th>
-    </tr></thead><tbody>{visible.map((row, index) => <tr key={`${row.time}-${row.ip}-${row.path}-${(current - 1) * perPage + index}`}>
-      <td className="nowrap">{dateTime(row.time)}</td><td><span className={`source-pill ${row.external ? 'external' : 'lan'}`}>{row.external ? '外网' : '局域网'}</span></td>
+      <th scope="col">详情</th>
+    </tr></thead><tbody>{visible.map((row, index) => <React.Fragment key={`${current}-${index}-${row.time}-${row.ip}`}><tr>
+      <td className="nowrap">{dateTime(row.time)}</td><td><span className={`source-pill ${row.external ? 'external' : 'lan'}`}>{sourceLabel(row.external)}</span></td>
       <td className="mono">{row.ip}</td><td className="mono">{row.method}</td><td className="mono path-cell" title={row.path}>{row.path}</td>
-      <td><span className={`status-pill ${statusTone(row.status)}`}>{row.status}</span></td><td className="ua-cell" title={row.userAgent}>{row.userAgent}</td>
-    </tr>)}</tbody></table>
-      {filtered.length === 0 && <p className="empty-state">没有符合筛选条件的请求。</p>}
+      <td><span className={`status-pill ${statusTone(row.status)}`}>{row.status}</span></td><td className="ua-cell" title={row.userAgent}><strong>{clientLabel(row.userAgent)}</strong><span>{row.userAgent || '（空）'}</span></td>
+      <td><button type="button" className="detail-button" aria-expanded={expandedRow === index} aria-label={`${dateTime(row.time)} ${row.ip} 请求详情`} onClick={() => setExpandedRow(expandedRow === index ? null : index)}>{expandedRow === index ? '收起' : '详情'}</button></td>
+    </tr>{expandedRow === index && <tr className="expanded-request"><td colSpan={8}><dl><div><dt>时间</dt><dd>{dateTime(row.time)}</dd></div><div><dt>来源 / IP</dt><dd>{sourceLabel(row.external)} · {row.ip}</dd></div><div><dt>方法 / 状态</dt><dd>{row.method} · {row.status}</dd></div><div><dt>完整路径</dt><dd className="mono">{row.path || '（空）'}</dd></div><div><dt>完整 User-Agent</dt><dd className="mono">{row.userAgent || '（空）'}</dd></div></dl></td></tr>}</React.Fragment>)}</tbody></table>
     </div>
-    <div className="pagination"><span>第 {current} / {pages} 页 · 每页 {perPage} 条</span><div><button type="button" disabled={current <= 1} onClick={() => setPage(current - 1)}>上一页</button><button type="button" disabled={current >= pages} onClick={() => setPage(current + 1)}>下一页</button></div></div>
+    {loading ? <p className="empty-state" role="status">正在查询请求记录…</p> : error ? <div className="request-error" role="alert">{error} <button type="button" onClick={() => setRetry(value => value + 1)}>重试</button></div> : visible.length === 0 ? <p className="empty-state">{hasFilters ? '没有符合筛选条件的请求，请调整搜索或清除筛选。' : '暂无请求记录。'}</p> : null}
+    <div className="pagination"><span>第 {current} / {pages} 页 · 每页 {result?.pageSize ?? 20} 条 · 共 {number.format(result?.total ?? 0)} 条</span><div><button type="button" disabled={loading || !!error || current <= 1} onClick={() => { setPage(current - 1); setExpandedRow(null) }}>上一页</button><button type="button" disabled={loading || !!error || current >= pages} onClick={() => { setPage(current + 1); setExpandedRow(null) }}>下一页</button></div></div>
   </section>
 }
 
@@ -165,8 +208,9 @@ function Dashboard({ data, refresh, refreshing, warning }: { data: Snapshot; ref
       <div className="metrics">{cards.map(card => <article className={`metric-card ${card.accent}`} key={card.label}><span className="metric-label">{card.label}</span><strong>{card.value}</strong><small>{card.detail}</small></article>)}</div>
       <div className="main-grid"><section className="panel trend-panel" aria-labelledby="trend-heading"><div className="panel-head"><div><p className="eyebrow">TRAFFIC OVER TIME</p><h2 id="trend-heading">请求趋势</h2></div><div className="segmented" role="group" aria-label="趋势周期"><button type="button" className={period === 'hour' ? 'active' : ''} aria-pressed={period === 'hour'} onClick={() => setPeriod('hour')}>按小时</button><button type="button" className={period === 'day' ? 'active' : ''} aria-pressed={period === 'day'} onClick={() => setPeriod('day')}>按天</button></div></div><Trend values={period === 'hour' ? data.byHour : data.byDay} period={period} /><p className="section-note">小时趋势显示最近最多 72 个有记录的时段；无请求的时段不会出现在数据中。</p></section>
       <section className="panel source-panel" aria-labelledby="source-heading"><div className="panel-head"><div><p className="eyebrow">TRAFFIC SOURCE</p><h2 id="source-heading">访问来源</h2></div></div><div className="source-total">{number.format(data.totalRequests)}<span>总请求</span></div><div className="source-meter" role="img" aria-label={`局域网 ${number.format(data.lanRequests)} 次，占 ${percent(data.lanRequests, data.totalRequests)}；外网 ${number.format(data.externalRequests)} 次，占 ${percent(data.externalRequests, data.totalRequests)}`}><span style={{ width: percent(data.lanRequests, data.totalRequests) }} /><span style={{ width: percent(data.externalRequests, data.totalRequests) }} /></div><div className="source-rows"><div><span><i className="legend-dot lan-dot" />局域网</span><strong>{number.format(data.lanRequests)} <small>{percent(data.lanRequests, data.totalRequests)}</small></strong></div><div><span><i className="legend-dot external-dot" />外网</span><strong>{number.format(data.externalRequests)} <small>{percent(data.externalRequests, data.totalRequests)}</small></strong></div></div></section></div>
-      <div className="breakdown-grid"><Ranked title="热门路径" rows={data.byPath} total={data.totalRequests} color="#258c7d" /><Ranked title="响应状态" rows={data.byStatus} total={data.totalRequests} color="#6579bf" /><Ranked title="访问 IP" rows={data.byIp} total={data.totalRequests} color="#d29360" /><Ranked title="客户端 User-Agent" rows={data.byUserAgent} total={data.totalRequests} color="#9c78ae" /></div>
-      <Recent entries={data.recent} />
+      <StatusChart rows={data.byStatus} total={data.totalRequests} />
+      <div className="breakdown-grid"><Ranked title="热门路径" rows={data.byPath} total={data.totalRequests} color="#258c7d" /><Ranked title="访问 IP" rows={data.byIp} total={data.totalRequests} color="#d29360" /><Ranked title="客户端 User-Agent" rows={data.byUserAgent} total={data.totalRequests} color="#9c78ae" /></div>
+      <Recent refreshKey={data} />
       <footer className="page-footer"><span>数据始于 {dateTime(data.firstSeenUtc)} · {data.persisted ? '统计已持久化' : '仅保存在内存，重启后清零'}</span><span>吉星派对 · 观战台</span></footer>
     </main>
   </div>

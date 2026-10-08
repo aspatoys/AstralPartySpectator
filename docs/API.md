@@ -205,16 +205,17 @@ Content-Type: application/json
 ```http
 GET  /admin666999            # React 管理页；未登录显示登录表单
 POST /admin666999/login      # 表单字段 password，成功后设置会话 Cookie
-GET  /admin666999/api/stats  # 统计 JSON，未登录返回 401
+GET  /admin666999/api/stats     # 累计统计 JSON，未登录返回 401
+GET  /admin666999/api/requests  # 可筛选和分页的请求历史，需登录
 POST /admin666999/logout     # 清除会话 Cookie
 ```
 
 - **仅限局域网**：请求带 `CF-Connecting-IP` / `CF-Ray` / `X-Forwarded-For`（即经 Cloudflare Tunnel）或来源 IP 不是私有地址时，直接 `302` 重定向到主页 `/`。
 - **密码**：由环境变量 `SPECTATOR_ADMIN_PASSWORD` 配置，未设置时默认 `hikariHIKARI666999`（**请在生产中改掉**）。
 - 登录成功后在浏览器写入 `HttpOnly`、`SameSite=Strict`、有效期 12 小时的会话 Cookie。
-- React 后台从 `/admin666999/api/stats` 读取统计快照；未登录返回 `401`，界面显示登录表单。`GET /admin666999?format=json` 和旧版表单提交/退出链接仍可使用。最近请求筛选只作用于响应中的最多 200 条记录；历史汇总图表基于持久化计数，不受明细筛选影响。
+- React 后台从 `/admin666999/api/stats` 读取累计统计，从 `/admin666999/api/requests` 分页查询明细；未登录均返回 `401`，界面显示登录表单。`GET /admin666999?format=json` 和旧版表单提交/退出链接仍可使用。IP、UA、来源、状态、路径和通用搜索由服务端在分页前筛选；趋势与汇总仍为全量累计计数，不受明细筛选影响。
 
-**持久化**：设置环境变量 `SPECTATOR_STATS_FILE` 指向一个可写文件（如 `/data/stats/stats.json`）后，统计会在启动时载入、每 30 秒以及进程退出时原子写入（先写 `.tmp` 再改名），容器重启/重新部署后不清零；不设置则仅存于内存。
+**持久化**：设置环境变量 `SPECTATOR_STATS_FILE` 指向一个可写文件（如 `/data/stats/stats.json`）后，累计统计会在启动时载入、每 30 秒以及进程退出时原子写入（先写 `.tmp` 再改名）；请求明细保存在同一挂载目录下的独立数据库，供管理页筛选与分页。首次升级时会导入旧统计文件仍保留的最近最多 300 条明细，更早的单条请求已不在旧文件中，无法恢复；原有累计计数保留。
 
 统计内容：
 
