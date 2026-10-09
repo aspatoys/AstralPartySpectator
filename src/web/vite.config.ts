@@ -6,11 +6,22 @@ const apiPaths = ['/ui/config', '/status', '/query']
 
 export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, '.', '')
+  const target = env.VITE_API_TARGET || 'https://astralpartycards.hiynet.com'
+
   return {
     plugins: [react(), tailwindcss()],
     server: {
       host: '0.0.0.0',
-      proxy: Object.fromEntries(apiPaths.map(path => [path, env.VITE_API_TARGET || 'http://127.0.0.1:18743']))
+      proxy: Object.fromEntries(
+        apiPaths.map(path => [
+          path,
+          {
+            target,
+            changeOrigin: true,
+            secure: false
+          }
+        ])
+      )
     }
   }
 })

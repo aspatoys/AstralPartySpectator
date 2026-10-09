@@ -1,5 +1,5 @@
 export type Id = number | string
-export interface HandCard { cardUid: Id; cardId: Id; purifyNum?: number; isTemp?: boolean; battleCost?: number; name?: string; description?: string; iconUrl?: string }
+export interface HandCard { cardUid: Id; cardId: Id; purifyNum?: number; isTemp?: boolean; battleCost?: number; baseCost?: number; name?: string; description?: string; iconUrl?: string }
 export interface Player { playerId: Id; slot: number; nick: string; heroId?: Id; heroName?: string; hp?: number; maxHp?: number; gold?: number; attack?: number; defense?: number; handKnown: boolean; handCount?: number; cards: HandCard[] }
 export interface Snapshot { mode?: string; officialSpectating: boolean; status?: string; roomId?: Id; players: Player[] }
 export interface ServiceStatus { authenticated?: boolean; status?: string; spectator?: { roomId?: Id }; roomId?: Id; loginAttempted?: boolean }
