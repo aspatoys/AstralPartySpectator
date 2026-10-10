@@ -5,6 +5,7 @@ services:
     command: dotnet watch --project SpectatorWeb.Api.csproj run
     ports:
       - "18743:18743"
+      - "18744:18744"
     environment:
       ASPNETCORE_ENVIRONMENT: Development
       SPECTATOR_PROTOCOL_DIR: /data/protocol
@@ -14,12 +15,15 @@ services:
       SPECTATOR_CREDENTIAL_KEY_FILE: /data/credentials/account.key
       SPECTATOR_LISTEN: 0.0.0.0
       PORT: 18743
+      SPECTATOR_ADMIN_PORT: 18744
+      SPECTATOR_STATS_FILE: /data/stats/stats.json
     volumes:
       - ./src/api:/src/api
       - ${SPECTATOR_PROTOCOL_DIR:-../extracted_dlls}:/data/protocol:ro
       - ${SPECTATOR_DATA_DIR:-../config_extract}:/data/config:ro
       - ${SPECTATOR_HANDOFF_DIR:-./runtime/handoff}:/data/handoff
       - spectator-credentials:/data/credentials
+      - spectator-stats:/data/stats
 
   web:
     image: node:22-alpine
@@ -38,3 +42,4 @@ services:
 volumes:
   spectator-web-node-modules:
   spectator-credentials:
+  spectator-stats:

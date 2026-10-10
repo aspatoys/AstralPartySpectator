@@ -45,20 +45,41 @@ Authorization: Bearer <token>
 
 `/health` 与 `/query` 不需要令牌；生产部署建议只通过受信任的反向代理或局域网访问。`/query` 公开后任何能访问该地址的人都可以用服务端账号查询观战码，因此不要把服务直接暴露到公网。不要把 token、认证缓存、`Sid`、`Extra` 或 `ConnectC2S` 内容写入日志。
 
-## 接口
+## 双端口架构与接口分布
 
-| 方法 | 路径 | 令牌 | 说明 |
-|---|---|---|---|
-| `GET` | `/health` | 否 | 进程存活检查 |
-| `GET` | `/query?id=<观战码>` | 否 | 查询观战码，单次返回结果 |
-| `POST` | `/query` | 否 | 同上，请求体 `{"watchCode":"..."}` |
-| `GET` | `/ui/config` | 需 `X-Spectator-UI: 1` 头 | 返回本次进程的临时令牌 |
-| `GET` | `/status` | 是 | 认证与服务状态 |
-| `POST` | `/auth/import` | 是 | 触发认证交接（管理员） |
-| `GET` | `/admin666999` | 密码（仅局域网） | 访问统计看板 |
-| `POST` | `/admin666999` | 密码（仅局域网） | 提交管理密码 |
+系统采用**数据平面与控制平面双端口隔离架构**，均监听 `0.0.0.0`：
 
-> 除 `/admin666999` 外，所有接口都可从外网（经 Cloudflare Tunnel）访问；管理页仅限局域网，外网访问直接 `302` 回主页 `/`。
+- **业务端口 (默认 18743)**：面向公开观战和客户端工具，承载 `/query`、`/health`、`/ui/config`、`/status`。**在该端口上访问管理路由一律返回 404**。
+- **管理端口 (默认 18744)**：面向管理员，承载管理后台与统计、安全审计、凭据导入。**在该端口上禁止调用 `/query` 业务接口**。
+
+| 端口 | 方法 | 路径 | 认证方式 | 说明 |
+|---|---|---|---|---|
+| **:18743** | `GET` | `/health` | 否 | 进程存活检查 |
+| **:18743** | `GET` | `/query?id=<观战码>` | 否 | 查询观战码，单次返回结果（支持工具/Mod） |
+| **:18743** | `POST` | `/query` | 否 | 同上，请求体 `{"watchCode":"..."}` |
+| **:18743** | `GET` | `/ui/config` | 需 `X-Spectator-UI: 1` 头 | 返回本次进程的临时令牌 |
+| **:18743** | `GET` | `/status` | Bearer 令牌 | 认证与服务状态 |
+| **:18744** | `GET` | `/` | 密码 Cookie | 现代化访问监控与管理控制台 |
+| **:18744** | `POST` | `/login` | 表单密码 | 登录管理后台（带防爆破保护） |
+| **:18744** | `GET` | `/logout` | 密码 Cookie | 退出管理后台会话 |
+| **:18744** | `GET` | `/api/stats` | 密码 Cookie | 访问趋势与状态分布统计 |
+| **:18744** | `GET` | `/api/requests` | 密码 Cookie | 请求历史明细（含请求具体内容/参数搜索） |
+| **:18744** | `GET` | `/api/security` | 密码 Cookie | 安全状态与风控配置快照 |
+| **:18744** | `GET` | `/api/security/events` | 密码 Cookie | 实时拦截安全事件审计日志 |
+| **:18744** | `GET` | `/api/security/bans` | 密码 Cookie | 当前黑名单、小黑屋与爆破封禁列表 |
+| **:18744** | `GET` | `/api/security/whitelist` | 密码 Cookie | IP 授信白名单列表 |
+| **:18744** | `POST` | `/api/security/config` | 密码 Cookie | 综合风控策略更新 (限流/WAF/小黑屋/局域网) |
+| **:18744** | `POST` | `/api/security/ip/block` | 密码 Cookie | 手动封禁 IP (支持指定时长与原因) |
+| **:18744** | `POST` | `/api/security/ip/unblock` | 密码 Cookie | 解封 IP |
+| **:18744** | `POST` | `/api/security/ip/whitelist` | 密码 Cookie | 添加 IP 至免检授信白名单 |
+| **:18744** | `POST` | `/api/security/ip/unwhitelist` | 密码 Cookie | 移除 IP 白名单 |
+| **:18744** | `POST` | `/auth/import` | Bearer 令牌 | 触发认证交接（管理员） |
+
+> **安全与限流说明**：
+> 1. 限流功能（滑动窗口）默认关闭，可通过环境变量 `SPECTATOR_RATE_LIMIT_ENABLED=true` 或在管理控制台一键开启。
+> 2. `AstralParty.Toys Mod` (如 `AstralParty.Toys Mod/1.0.5 (HandViewerMod)`) 已加入天然信任白名单，不受限流阻碍。
+> 3. 恶意扫描工具（如 `sqlmap`, `nmap`, `nikto` 等）以及空 UA 将被自动拦截（403）。
+> 4. 所有请求的具体内容（Query 参数及 Request Body）均会自动记录并持久化，支持在控制台进行实时审查和关键词检索。
 
 ### 健康检查
 

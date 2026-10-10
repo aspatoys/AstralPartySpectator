@@ -4,7 +4,10 @@ services:
       context: .
       dockerfile: deploy/Dockerfile
     ports:
+      # 公开业务端口 (0.0.0.0:18743)
       - "18743:18743"
+      # 独立管理后台端口 (0.0.0.0:18744)
+      - "18744:18744"
     environment:
       # The container never receives a browser-visible credential.
       SPECTATOR_PROTOCOL_DIR: /data/protocol
@@ -13,9 +16,13 @@ services:
       SPECTATOR_CACHE_PATH: /data/credentials/account.auth
       SPECTATOR_CREDENTIAL_KEY_FILE: /data/credentials/account.key
       SPECTATOR_LISTEN: 0.0.0.0
-      SPECTATOR_ALLOWED_HOSTS: ${SPECTATOR_ALLOWED_HOSTS:-0.0.0.0}
-      # Password for the LAN-only /admin666999 dashboard. Override in production.
+      SPECTATOR_ALLOWED_HOSTS: ${SPECTATOR_ALLOWED_HOSTS:-*}
+      # 独立管理端口与密码
+      SPECTATOR_ADMIN_PORT: 18744
       SPECTATOR_ADMIN_PASSWORD: ${SPECTATOR_ADMIN_PASSWORD:-hikariHIKARI666999}
+      # 限流功能 (默认不开启)
+      SPECTATOR_RATE_LIMIT_ENABLED: ${SPECTATOR_RATE_LIMIT_ENABLED:-false}
+      SPECTATOR_RATE_LIMIT_PER_MINUTE: ${SPECTATOR_RATE_LIMIT_PER_MINUTE:-60}
       # Persist request statistics across restarts.
       SPECTATOR_STATS_FILE: /data/stats/stats.json
       PORT: 18743

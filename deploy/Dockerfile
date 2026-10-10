@@ -17,22 +17,24 @@ FROM mcr.microsoft.com/dotnet/sdk:8.0 AS api-build
 WORKDIR /src
 COPY src/api ./api
 COPY --from=web-build /src/web/dist ./api/wwwroot
-COPY --from=admin-build /src/admin/dist ./api/wwwroot/admin666999
+COPY --from=admin-build /src/admin/dist ./api/wwwroot_admin
 RUN dotnet restore api/SpectatorWeb.Api.csproj
 RUN dotnet publish api/SpectatorWeb.Api.csproj -c Release -o /out --no-restore
 
 FROM mcr.microsoft.com/dotnet/aspnet:8.0 AS runtime
 WORKDIR /app
-ENV ASPNETCORE_URLS=http://0.0.0.0:18743 \
-    SPECTATOR_LISTEN=0.0.0.0 \
+ENV SPECTATOR_LISTEN=0.0.0.0 \
     PORT=18743 \
+    SPECTATOR_ADMIN_PORT=18744 \
     SPECTATOR_PROTOCOL_DIR=/data/protocol \
     SPECTATOR_HANDOFF_DIR=/data/handoff \
     SPECTATOR_DATA_DIR=/data/config \
     SPECTATOR_CACHE_PATH=/data/credentials/account.auth \
-    SPECTATOR_CREDENTIAL_KEY_FILE=/data/credentials/account.key
+    SPECTATOR_CREDENTIAL_KEY_FILE=/data/credentials/account.key \
+    SPECTATOR_STATS_FILE=/data/stats/stats.json
+RUN mkdir -p /data/stats /data/credentials /data/handoff
 COPY --from=api-build /out ./
 COPY data/protocol /data/protocol
 COPY data/config /data/config
-EXPOSE 18743
+EXPOSE 18743 18744
 ENTRYPOINT ["dotnet", "SpectatorWeb.Api.dll"]

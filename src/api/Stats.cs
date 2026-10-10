@@ -6,7 +6,7 @@ namespace StandaloneSpectator;
 /// </summary>
 public sealed partial class StatsCollector : IDisposable
 {
-    public sealed record Entry(DateTime Utc, string Ip, string Method, string Path, int Status, string UserAgent, bool External);
+    public sealed record Entry(DateTime Utc, string Ip, string Method, string Path, int Status, string UserAgent, bool External, string Content = "");
 
     // Bound the cardinality so a flood of random IPs/UAs cannot grow memory without limit.
     const int KeyCap = 2000;
@@ -33,7 +33,7 @@ public sealed partial class StatsCollector : IDisposable
         InitializeHistory();
     }
 
-    public void Record(HttpContext ctx, int status)
+    public void Record(HttpContext ctx, int status, string content = "")
     {
         string ip = ClientIp(ctx);
         string ua = ctx.Request.Headers.UserAgent.ToString();
@@ -52,7 +52,7 @@ public sealed partial class StatsCollector : IDisposable
             Bump(byStatus, status.ToString());
             Bump(byDay, now.ToString("yyyy-MM-dd"));
             Bump(byHour, now.ToString("yyyy-MM-dd HH:00"));
-            var entry = new Entry(now, Clip(ip, 200), Clip(ctx.Request.Method, 32), Clip(path, 2048), status, Clip(ua, 200), ext);
+            var entry = new Entry(now, Clip(ip, 200), Clip(ctx.Request.Method, 32), Clip(path, 2048), status, Clip(ua, 200), ext, Clip(content ?? "", 4096));
             recent.Enqueue(entry);
             while (recent.Count > RecentMax) recent.Dequeue();
             AppendHistory(entry);
@@ -88,7 +88,7 @@ public sealed partial class StatsCollector : IDisposable
                 byStatus = Top(byStatus, 20),
                 byDay = series(byDay).Select(k => new { key = k.Key, count = k.Value }).ToList(),
                 byHour = series(byHour).TakeLast(72).Select(k => new { key = k.Key, count = k.Value }).ToList(),
-                recent = recent.Reverse().Take(200).Select(e => new { time = e.Utc, ip = e.Ip, method = e.Method, path = e.Path, status = e.Status, userAgent = e.UserAgent, external = e.External }).ToList(),
+                recent = recent.Reverse().Take(200).Select(e => new { time = e.Utc, ip = e.Ip, method = e.Method, path = e.Path, status = e.Status, userAgent = e.UserAgent, external = e.External, content = e.Content }).ToList(),
             };
         }
     }
