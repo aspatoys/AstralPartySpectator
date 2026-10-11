@@ -32,6 +32,7 @@ AstralPartySpectator/
 $env:SPECTATOR_PROTOCOL_DIR = "..\extracted_dlls"
 $env:SPECTATOR_DATA_DIR = "..\config_extract"
 $env:SPECTATOR_HANDOFF_DIR = ".\runtime\handoff"
+$env:SPECTATOR_ADMIN_PASSWORD = "换成一个强密码"
 docker compose -f docker-compose.dev.yml up --build
 ```
 
@@ -40,6 +41,7 @@ docker compose -f docker-compose.dev.yml up --build
 也可以不用 Docker，使用已构建的 API：
 
 ```powershell
+$env:SPECTATOR_ADMIN_PASSWORD = "换成一个强密码"
 dotnet run --project src\api\SpectatorWeb.Api.csproj -c Release -- \
   --protocol ..\extracted_dlls \
   --handoff .\runtime\handoff \
@@ -53,6 +55,7 @@ dotnet run --project src\api\SpectatorWeb.Api.csproj -c Release -- \
 $env:SPECTATOR_PROTOCOL_DIR = "..\extracted_dlls"
 $env:SPECTATOR_DATA_DIR = "..\config_extract"
 $env:SPECTATOR_HANDOFF_DIR = ".\runtime\handoff"
+$env:SPECTATOR_ADMIN_PASSWORD = "换成一个强密码"
 docker compose build
 docker compose up -d
 ```
@@ -69,19 +72,20 @@ docker compose up -d
 
 只接受官方 PVE 观战；每个玩家单独维护手牌可用性。服务器只提供手牌数量、没有牌面时，网站显示“服务器只提供数量，牌面被遮蔽”，不会用旧快照或猜测补牌。页面不再轮询房间快照，每次查询都重新发起独立请求。
 
-当前网站使用无状态一次性查询：每次 `GET /query?id=<观战码>` 创建临时账号连接，拿到四名玩家结果后自动退出并关闭 TCP，结果只返回给该次请求，服务进程不保存、不长期监听房间。`/query` 是公开接口（不需要 Bearer token）；`/status`、`/auth/import` 等管理接口仍需进程令牌。同一时间只允许一个查询，另外最多两个请求等待（不超过 10 秒）；全体用户的查询至少间隔 1 秒，过快返回 `429`。多房间并行需要多个账号/独立认证会话，不能只靠 Compose 扩容解决。API 路由放在 `src/api/Controllers/`，认证、查询队列和统计持久化放在服务/中间件中，`Program.cs` 只负责配置和注册。
+当前网站使用无状态一次性查询：每次 `GET /query?id=<观战码>` 创建临时账号连接，拿到四名玩家结果后自动退出并关闭 TCP，结果只返回给该次请求，服务进程不保存、不长期监听房间。`/query` 是公开接口（不需要 Bearer token）；公共端口的 `/status` 使用进程令牌；管理端口的 `/auth/import` 和管理 API 必须使用已登录的管理员 Cookie。查询总时限为 75 秒，TCP 建连时限为 10 秒。同一时间只允许一个查询，另外最多两个请求等待（不超过 10 秒）；全体用户的查询至少间隔 1 秒，过快返回 `429`。多房间并行需要多个账号/独立认证会话，不能只靠 Compose 扩容解决。API 路由放在 `src/api/Controllers/`，认证、查询队列和统计持久化放在服务/中间件中，`Program.cs` 只负责配置和注册。
 
 ## 访问统计与管理控制台 (独立端口)
 
-管理后台全面升级为**现代化深色科技运维控制台**，并采用**双端口网络物理隔离**架构，两者均监听 `0.0.0.0`：
+管理后台采用双端口路由隔离，两者均监听 `0.0.0.0`。管理端口应继续由安全组/防火墙限制来源；端口分离不替代接口鉴权。启动时拒绝公共端口与管理端口相同的配置。
 
 - **公开业务端口 (默认 18743)**：仅开放玩家公开观战页面、手牌查询与健康检查。**在该端口上访问管理路由一律返回 404**，外部扫描完全不可见。
 - **独立管理端口 (默认 18744)**：专用于后台运维。访问 `http://<IP>:18744/` 即可直接进入管理控制台。**在该端口上禁止公开 `/query` 业务调用**。
-- **请求具体内容审计**：全量持久化记录每个请求的具体内容（包括完整 Query String、POST Body 参数），支持在控制台内一键查看、复制完整载荷以及通过关键词/观战码全文检索。
-- **精细化限流与白名单**：支持单 IP 滑动窗口限流（默认不开启），支持在管理页面即时切换开关与修改阈值。**游戏内官方工具模组（如 `AstralParty.Toys Mod` / `HandViewerMod`）自动列入受信任白名单，不受限流影响**。
-- **安全拦截与防爆破**：自动拦截 `sqlmap`、`nmap` 等恶意扫描工具及空 UA；管理员登录接口具备暴力破解防护（连续输错自动锁定）。
-- **密码**：环境变量 `SPECTATOR_ADMIN_PASSWORD`，未设置时默认 `hikariHIKARI666999`。生产环境务必改掉。
-- **持久化**：设置 `SPECTATOR_STATS_FILE` 指向可写文件（Compose 默认 `/data/stats/stats.json`）。累计计数与 SQLite 请求历史数据库共存于该目录。
+- **请求审计**：保留时间、IP、方法、路径、状态、截断 UA；请求内容只记录 `/query` 的观战码字段，不记录完整 Query String、任意 POST Body、密码或 Cookie。可按观战码检索。
+- **限流与白名单**：支持单 IP 滑动窗口限流（默认不开启）；游戏 Mod 与浏览器同样受限，User-Agent 不授予任何豁免。显式配置的 IP 白名单仍有效。动态安全状态有容量上限，满载时拒绝新的待跟踪来源。
+- **安全拦截与防爆破**：拦截配置的扫描器 UA 与空 UA；连续登录失败锁定。UA/WAF 是辅助检查，不能替代认证和输入校验。
+- **密码与会话**：必须设置 `SPECTATOR_ADMIN_PASSWORD`，没有内置默认密码。每次登录创建独立会话，服务端 12 小时绝对过期；`POST /logout` 撤销当前会话，旧 Cookie 不能重放。进程重启会撤销所有会话。浏览器跨源写请求会被拒绝。
+- **持久化**：设置 `SPECTATOR_STATS_FILE`（Compose 默认 `/data/stats/stats.json`）。SQLite 在后台批量写入，默认保留 30 天且最多 100,000 条请求，队列最多 2,048 条；超载丢弃的新记录和写入失败在 `/api/stats` 的 `audit` 中计数。查询明细可能有短暂延迟；累计统计独立保留，小时趋势只保留最近 72 小时。
+- **可信代理**：默认忽略所有客户端转发 IP 头。通过逗号分隔的 `SPECTATOR_TRUSTED_PROXIES` 指定直接连接 API 的代理 IP 后，只接受该代理的最右一跳 `X-Forwarded-For` 和 `X-Forwarded-Proto`。代理必须清理或正确追加来源信息；`CF-Connecting-IP`/`CF-Ray` 不参与授权。Cloudflare Tunnel 同样需配置实际的 cloudflared 对端 IP，并验证它传递的转发链。HTTPS 代理还需传递可信的协议头，才能设置 Secure Cookie。
 
 ```powershell
 $env:SPECTATOR_ADMIN_PASSWORD = "换成一个强密码"
@@ -90,7 +94,9 @@ $env:SPECTATOR_RATE_LIMIT_ENABLED = "true"
 docker compose up -d
 ```
 
-纯 HTTP 调用方式见 [`docs/API.md`](docs/API.md)。
+审计配置可通过环境变量覆盖：`SPECTATOR_AUDIT_RETENTION_DAYS=30`、`SPECTATOR_AUDIT_MAX_ROWS=100000`、`SPECTATOR_AUDIT_QUEUE_CAPACITY=2048`、`SPECTATOR_AUDIT_FLUSH_TIMEOUT_SECONDS=5`。保留策略按行数和时间限制数据，不是磁盘字节配额；删除旧记录会复用 SQLite 空闲页，但不会自动缩小已有大文件。如需回收旧数据库占用，应先停服务、备份，再离线执行 SQLite `VACUUM`。
+
+升级后需重新登录管理后台；脚本调用 `/auth/import` 应先向管理端口 `POST /login`，保存 Cookie，再发起导入。旧的 Bearer token 不再授权该接口。纯 HTTP 调用方式见 [`docs/API.md`](docs/API.md)。
 
 ## 验证
 
@@ -98,6 +104,10 @@ docker compose up -d
 
 ```powershell
 dotnet build src\api\SpectatorWeb.Api.csproj -c Release
+dotnet run --project tests\HistorySmoke\HistorySmoke.csproj
+dotnet run --project tests\AuditSmoke\AuditSmoke.csproj
+dotnet run --project tests\SecurityUnitSmoke\SecurityUnitSmoke.csproj
+dotnet run --project tests\SecurityHttpSmoke\SecurityHttpSmoke.csproj
 corepack pnpm --dir src\web install --frozen-lockfile
 corepack pnpm --dir src\web run check
 corepack pnpm --dir src\web run build

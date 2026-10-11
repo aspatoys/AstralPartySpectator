@@ -18,14 +18,14 @@ public sealed class QueryController : ControllerBase
 
     async Task<IActionResult> Execute(Func<Task<string>> readCode)
     {
+        string code = await readCode();
+        if (string.IsNullOrWhiteSpace(code) || code.Length > 128 || code.Any(char.IsControl) || code != code.Trim())
+            throw new ArgumentException("Missing or invalid watch code.");
         if (!queries.TryAdmit())
         {
             Response.Headers.RetryAfter = "1";
             return StatusCode(429, new { error = "rate_limited" });
         }
-        string code = await readCode();
-        if (string.IsNullOrWhiteSpace(code) || code.Length > 128 || code.Any(char.IsControl) || code != code.Trim())
-            throw new ArgumentException("Missing or invalid watch code.");
         try { return new JsonResult(await queries.QueryAsync(code, HttpContext.RequestAborted)); }
         catch (QueryBusyException)
         {

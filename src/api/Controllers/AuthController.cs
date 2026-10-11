@@ -1,9 +1,11 @@
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using StandaloneSpectator.Services;
 
 namespace StandaloneSpectator.Controllers;
 
 [ApiController]
+[Authorize(AuthenticationSchemes = AdminAuthentication.Scheme)]
 [Route("auth")]
 public sealed class AuthController : ControllerBase
 {

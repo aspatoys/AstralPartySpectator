@@ -59,9 +59,11 @@ try
     Assert(memPage.RootElement.GetProperty("rows").GetArrayLength() == 20, "in-memory pagination");
     Console.WriteLine("In-memory fallback smoke passed: 116 LAN requests properly queryable and searchable without file.");
 
-    // Test SecurityManager: WAF, Blacklist, Whitelist, Auto-Jail, Mod whitelist
+    // Test SecurityManager: WAF, blacklist, explicit whitelist and Mod rate limiting.
     var sec = new StandaloneSpectator.Services.SecurityManager(18743, 18744, rateLimitEnabled: true, rateLimitPerMinute: 2);
-    Assert(StandaloneSpectator.Services.SecurityManager.IsTrustedClient("AstralParty.Toys Mod/1.0.5 (HandViewerMod)"), "mod trusted");
+    Assert(sec.TryAdmitRateLimit("198.51.100.7", "HandViewerMod", out _, out _, out _), "mod admit 1");
+    Assert(sec.TryAdmitRateLimit("198.51.100.7", "HandViewerMod", out _, out _, out _), "mod admit 2");
+    Assert(!sec.TryAdmitRateLimit("198.51.100.7", "HandViewerMod", out _, out _, out _), "mod subject to rate limit");
     Assert(!sec.CheckMaliciousUa("AstralParty.Toys Mod/1.0.5 (HandViewerMod)", out _), "mod not blocked by UA");
     Assert(sec.CheckMaliciousUa("sqlmap/1.5.2#stable (http://sqlmap.org)", out _), "sqlmap blocked");
     Assert(sec.CheckWafAttack("id=1' or 1=1--", null, out var attack1, out _), "sqli detected");
@@ -77,7 +79,7 @@ try
     Assert(sec.TryAdmitRateLimit("5.6.7.8", "curl/7.68.0", out _, out _, out _), "wl admit 1");
     Assert(sec.TryAdmitRateLimit("5.6.7.8", "curl/7.68.0", out _, out _, out _), "wl admit 2");
     Assert(sec.TryAdmitRateLimit("5.6.7.8", "curl/7.68.0", out _, out _, out _), "wl admit 3"); // exceeds 2/min, but whitelisted!
-    Console.WriteLine("SecurityManager smoke passed: WAF injection, Blacklist, Whitelist, UA scanner filtering, Mod trust.");
+    Console.WriteLine("SecurityManager smoke passed: WAF injection, blacklist, explicit whitelist, UA scanner filtering and Mod rate limits.");
 }
 finally
 {

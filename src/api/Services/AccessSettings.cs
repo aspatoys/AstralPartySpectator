@@ -6,7 +6,6 @@ public sealed class AccessSettings
 {
     public const string AdminCookie = "spectator_admin";
     public string Token { get; } = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
-    public string AdminSession { get; } = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
     public string AdminPassword { get; }
     public HashSet<string> AllowedHosts { get; }
 

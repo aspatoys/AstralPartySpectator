@@ -24,15 +24,20 @@ public sealed partial class StatsCollector
     readonly string? filePath;
     readonly Action<string>? log;
 
-    /// <summary>Atomically persist the current counters. No-op when persistence is disabled.</summary>
+    readonly object saveGate = new();
+
+    /// <summary>Flush accepted audit entries within the configured budget, then atomically save counters.</summary>
     public void Save()
     {
         if (filePath == null) return;
+        if (Volatile.Read(ref historyShutdown) == 0) FlushHistoryAsync().GetAwaiter().GetResult();
+        lock (saveGate)
         try
         {
             string json;
             lock (gate)
             {
+                PruneHours(DateTime.UtcNow);
                 var data = new Persisted
                 {
                     Total = total,
@@ -78,6 +83,7 @@ public sealed partial class StatsCollector
                 Replace(byStatus, data.ByStatus);
                 Replace(byDay, data.ByDay);
                 Replace(byHour, data.ByHour);
+                PruneHours(DateTime.UtcNow);
                 recent.Clear();
                 foreach (var e in data.Recent.TakeLast(RecentMax)) recent.Enqueue(e);
             }

@@ -4,39 +4,28 @@ namespace StandaloneSpectator;
 
 public sealed partial class StatsCollector
 {
-    SqliteConnection? historyWriter;
     string? historyPath;
-    long historyWriteFailures;
-
-    public void Dispose()
-    {
-        lock (gate)
-        {
-            historyWriter?.Dispose();
-            historyWriter = null;
-        }
-    }
 
     void InitializeHistory()
     {
         if (filePath == null) return;
         // Resolve the directory from the configured stats file, even when it is a relative path.
         var directory = Path.GetDirectoryName(Path.GetFullPath(filePath))!;
-        Directory.CreateDirectory(directory);
         historyPath = Path.Combine(directory, "stats.requests.sqlite");
         var connection = new SqliteConnection(new SqliteConnectionStringBuilder
         {
-            DataSource = historyPath, Mode = SqliteOpenMode.ReadWriteCreate, Pooling = true
+            DataSource = historyPath, Mode = SqliteOpenMode.ReadWriteCreate, Pooling = true, DefaultTimeout = 1
         }.ToString());
         try
         {
+            Directory.CreateDirectory(directory);
             connection.Open();
             using (var command = connection.CreateCommand())
             {
                 command.CommandText = """
                     PRAGMA journal_mode=WAL;
                     PRAGMA synchronous=FULL;
-                    PRAGMA busy_timeout=5000;
+                    PRAGMA busy_timeout=1000;
                     CREATE TABLE IF NOT EXISTS requests (
                         id INTEGER PRIMARY KEY,
                         time TEXT NOT NULL,
@@ -80,27 +69,16 @@ public sealed partial class StatsCollector
                 }
                 transaction.Commit();
             }
-            historyWriter = connection;
+            PruneHistory(connection);
+            StartHistoryWorker(connection);
             log?.Invoke($"request history initialized: {historyPath}");
         }
         catch (Exception ex)
         {
             connection.Dispose();
-            historyWriter = null;
+            Interlocked.Increment(ref historyWriteFailures);
             historyPath = null;
             log?.Invoke($"request history initialization failed, falling back to in-memory queue: {ex.Message}");
-        }
-    }
-
-    void AppendHistory(Entry entry)
-    {
-        if (historyWriter == null) return;
-        try { InsertHistory(historyWriter, null, entry); }
-        catch (SqliteException e)
-        {
-            // Keep request handling alive on a transient filesystem error; log sparingly during a flood.
-            if (++historyWriteFailures == 1 || historyWriteFailures % 1000 == 0)
-                log?.Invoke($"request history insert failed: {e.SqliteErrorCode} (failures={historyWriteFailures})");
         }
     }
 
@@ -192,12 +170,8 @@ public sealed partial class StatsCollector
                 earliest = summary.IsDBNull(1) ? null : summary.GetString(1);
             }
 
-            // If SQLite has 0 rows but we have in-memory entries, fall back to in-memory entries
-            if (searchableTotal == 0 && recent.Count > 0)
-            {
-                return SearchRecentInMemory(query, ip, ua, source, status, path, method, sort, desc, page, pageSize,
-                    "SQLite 历史暂无记录，当前显示内存队列中的实时请求。");
-            }
+            // An empty durable history is valid after retention; do not resurrect expired entries
+            // from the JSON recent tail. Memory fallback remains available on storage errors.
 
             DateTime? historyStartsUtc = earliest == null ? null : DateTime.Parse(earliest, null, System.Globalization.DateTimeStyles.RoundtripKind);
             command.Parameters.AddWithValue("$size", pageSize);
@@ -214,7 +188,7 @@ public sealed partial class StatsCollector
                         content = reader.IsDBNull(7) ? "" : reader.GetString(7)
                     });
             return new { total, searchableTotal, page, pageSize, rows, historyStartsUtc,
-                limitation = "已开启持久化存储，显示全量历史请求。" };
+                limitation = $"显示已写入的历史请求（保留 {auditOptions.RetentionDays} 天，最多 {auditOptions.MaxRows} 条）；新请求可能稍后可见。" };
         }
         catch (Exception ex)
         {

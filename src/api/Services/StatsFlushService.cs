@@ -16,6 +16,10 @@ public sealed class StatsFlushService : BackgroundService
             }
         }
         catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested) { }
-        finally { stats.Save(); }
+        finally
+        {
+            await stats.StopHistoryAsync();
+            stats.Save();
+        }
     }
 }

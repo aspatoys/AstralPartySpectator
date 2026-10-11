@@ -65,7 +65,8 @@ public sealed class NativeTcpClient : IAsyncDisposable
 
     private async Task ConnectCoreAsync(string host, int port, CancellationToken cancellationToken)
     {
-        using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, lifetime.Token);
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, lifetime.Token, deadline.Token);
         try
         {
             await tcp.ConnectAsync(host, port, linked.Token).ConfigureAwait(false);
@@ -77,6 +78,12 @@ public sealed class NativeTcpClient : IAsyncDisposable
                 readerTask = Task.Run(ReadLoopAsync);
                 callbackTask = Task.Run(CallbackLoopAsync);
             }
+        }
+        catch (OperationCanceledException) when (deadline.IsCancellationRequested && !cancellationToken.IsCancellationRequested && !lifetime.IsCancellationRequested)
+        {
+            var error = new TimeoutException("TCP connection timed out after 10 seconds.");
+            Terminate(error);
+            throw error;
         }
         catch (Exception ex) { Terminate(ex); throw; }
     }

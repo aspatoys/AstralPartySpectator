@@ -16,6 +16,8 @@ services:
       SPECTATOR_LISTEN: 0.0.0.0
       PORT: 18743
       SPECTATOR_ADMIN_PORT: 18744
+      SPECTATOR_ADMIN_PASSWORD: 123456
+      SPECTATOR_TRUSTED_PROXIES: ${SPECTATOR_TRUSTED_PROXIES:-}
       SPECTATOR_STATS_FILE: /data/stats/stats.json
     volumes:
       - ./src/api:/src/api

@@ -5,24 +5,15 @@ namespace StandaloneSpectator;
 
 public sealed partial class StatsCollector
 {
-    /// <summary>Real client IP, honouring the Cloudflare tunnel's forwarding headers.</summary>
+    /// <summary>The peer address, resolved by trusted-proxy middleware when configured.</summary>
     public static string ClientIp(HttpContext ctx)
     {
-        var cf = ctx.Request.Headers["CF-Connecting-IP"].ToString();
-        if (!string.IsNullOrEmpty(cf)) return cf;
-        var xff = ctx.Request.Headers["X-Forwarded-For"].ToString();
-        if (!string.IsNullOrEmpty(xff)) { var first = xff.Split(',')[0].Trim(); if (first.Length > 0) return first; }
-        return ctx.Connection.RemoteIpAddress?.ToString() ?? "unknown";
+        var address = ctx.Connection.RemoteIpAddress;
+        if (address?.IsIPv4MappedToIPv6 == true) address = address.MapToIPv4();
+        return address?.ToString() ?? "unknown";
     }
 
-    /// <summary>True when the request arrived from outside the LAN (i.e. through the Cloudflare tunnel).</summary>
-    public static bool IsExternal(HttpContext ctx)
-    {
-        // cloudflared/Cloudflare always injects at least one of these for internet traffic.
-        if (ctx.Request.Headers.ContainsKey("CF-Connecting-IP") || ctx.Request.Headers.ContainsKey("CF-Ray") || ctx.Request.Headers.ContainsKey("X-Forwarded-For"))
-            return true;
-        return !IsLan(ctx.Connection.RemoteIpAddress);
-    }
+    public static bool IsExternal(HttpContext ctx) => !IsLan(ctx.Connection.RemoteIpAddress);
 
     public static bool IsLan(IPAddress? ip)
     {

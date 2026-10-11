@@ -37,20 +37,30 @@ public sealed class QueryService : IDisposable
 
     public async Task<object> QueryAsync(string code, CancellationToken ct)
     {
-        if (!await slots.WaitAsync(0, ct)) throw new QueryBusyException();
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        deadline.CancelAfter(TimeSpan.FromSeconds(75));
+        var queryToken = deadline.Token;
         try
         {
-            if (!await queryGate.WaitAsync(TimeSpan.FromSeconds(10), ct)) throw new QueryBusyException();
+            if (!await slots.WaitAsync(0, queryToken)) throw new QueryBusyException();
             try
             {
-                var credentials = auth.LoadedAuth ?? throw new InvalidOperationException("Authentication file is not loaded.");
-                await using var oneShot = new SpectatorClient(new ProtocolMessages(protocolDirectory), credentials, log);
-                var snapshot = await oneShot.QueryOnce(code, ct);
-                return catalog == null ? snapshot : catalog.Enrich(snapshot);
+                if (!await queryGate.WaitAsync(TimeSpan.FromSeconds(10), queryToken)) throw new QueryBusyException();
+                try
+                {
+                    var credentials = auth.LoadedAuth ?? throw new InvalidOperationException("Authentication file is not loaded.");
+                    await using var oneShot = new SpectatorClient(new ProtocolMessages(protocolDirectory), credentials, log);
+                    var snapshot = await oneShot.QueryOnce(code, queryToken);
+                    return catalog == null ? snapshot : catalog.Enrich(snapshot);
+                }
+                finally { queryGate.Release(); }
             }
-            finally { queryGate.Release(); }
+            finally { slots.Release(); }
         }
-        finally { slots.Release(); }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested && deadline.IsCancellationRequested)
+        {
+            throw new TimeoutException("The query exceeded its 75-second deadline.");
+        }
     }
 
     public void Dispose() { queryGate.Dispose(); slots.Dispose(); }

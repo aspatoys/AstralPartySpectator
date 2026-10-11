@@ -35,6 +35,11 @@ for (int i = 0; i < args.Length; i++)
 }
 if (protocolDirectory == null || handoffDirectory == null)
     throw new ArgumentException("Set SPECTATOR_PROTOCOL_DIR/SPECTATOR_HANDOFF_DIR or pass --protocol/--handoff.");
+if (port == adminPort) throw new ArgumentException("Public and admin ports must be different.");
+string adminPassword = Environment.GetEnvironmentVariable("SPECTATOR_ADMIN_PASSWORD") ?? "";
+if (string.IsNullOrWhiteSpace(adminPassword))
+    throw new ArgumentException("Set SPECTATOR_ADMIN_PASSWORD before starting the service.");
+var trustedProxies = TrustedProxyConfiguration.Parse(Environment.GetEnvironmentVariable("SPECTATOR_TRUSTED_PROXIES"));
 
 webPath ??= Path.Combine(AppContext.BaseDirectory, "wwwroot");
 adminWebPath ??= Directory.Exists(Path.Combine(AppContext.BaseDirectory, "wwwroot_admin"))
@@ -50,10 +55,7 @@ builder.WebHost.ConfigureKestrel(k =>
 {
     var ip = IPAddress.Parse(listen);
     k.Listen(ip, port);
-    if (adminPort != port)
-    {
-        k.Listen(ip, adminPort);
-    }
+    k.Listen(ip, adminPort);
     k.Limits.MaxRequestBodySize = 65536;
 });
 var credentialStore = cachePath == null ? null : new CredentialStore(cachePath, keyPath);
@@ -62,19 +64,13 @@ string? securityRulesPath = null;
 if (!string.IsNullOrWhiteSpace(statsFile))
 {
     var statsDir = Path.GetDirectoryName(Path.GetFullPath(statsFile));
-    if (!string.IsNullOrEmpty(statsDir))
-    {
-        securityRulesPath = Path.Combine(statsDir, "security.rules.json");
-    }
+    if (!string.IsNullOrEmpty(statsDir)) securityRulesPath = Path.Combine(statsDir, "security.rules.json");
 }
 securityRulesPath ??= Path.Combine(dataPath ?? AppContext.BaseDirectory, "security.rules.json");
 var security = new SecurityManager(port, adminPort, rateLimitEnabled, rateLimitPerMinute, securityRulesPath);
 builder.Services.AddSingleton(security);
 builder.Services.AddSingleton(new AccessSettings(
-    Environment.GetEnvironmentVariable("SPECTATOR_ALLOWED_HOSTS") ?? "*",
-    Environment.GetEnvironmentVariable("SPECTATOR_ADMIN_PASSWORD") is { Length: > 0 } password ? password : "hikariHIKARI666999",
-    port,
-    adminPort));
+    Environment.GetEnvironmentVariable("SPECTATOR_ALLOWED_HOSTS") ?? "*", adminPassword, port, adminPort));
 builder.Services.AddSingleton<Action<string>>(Log);
 builder.Services.AddSingleton(stats);
 var authSession = new AuthSession(credentialStore, handoffDirectory);
@@ -82,68 +78,17 @@ builder.Services.AddSingleton(authSession);
 builder.Services.AddSingleton(new QueryService(protocolDirectory,
     dataPath == null ? null : new SpectatorCatalog(protocolDirectory, dataPath), authSession, Log));
 builder.Services.AddHostedService<StatsFlushService>();
+builder.Services.AddAdminAuthentication();
 builder.Services.AddControllers();
 
 var app = builder.Build();
 app.Lifetime.ApplicationStopped.Register(stats.Dispose);
+app.UseTrustedProxyHeaders(trustedProxies);
 app.UseMiddleware<ApiRequestMiddleware>();
-
-var contentTypeProvider = new Microsoft.AspNetCore.StaticFiles.FileExtensionContentTypeProvider();
-contentTypeProvider.Mappings[".html"] = "text/html; charset=utf-8";
-contentTypeProvider.Mappings[".js"] = "application/javascript; charset=utf-8";
-contentTypeProvider.Mappings[".mjs"] = "application/javascript; charset=utf-8";
-contentTypeProvider.Mappings[".css"] = "text/css; charset=utf-8";
-contentTypeProvider.Mappings[".json"] = "application/json; charset=utf-8";
-contentTypeProvider.Mappings[".svg"] = "image/svg+xml";
-contentTypeProvider.Mappings[".png"] = "image/png";
-contentTypeProvider.Mappings[".ico"] = "image/x-icon";
-
-// Route static files on admin port to wwwroot_admin with correct MIME types
-app.Use(async (ctx, next) =>
-{
-    if (security.IsAdminPort(ctx))
-    {
-        string p = ctx.Request.Path.Value ?? "/";
-        if (!p.StartsWith("/api/") && p != "/login" && p != "/logout" && !p.StartsWith("/auth"))
-        {
-            string rel = (p == "/" || string.IsNullOrEmpty(p)) ? "index.html" : p.TrimStart('/');
-            string target = Path.Combine(adminWebPath, rel);
-            if (File.Exists(target))
-            {
-                if (contentTypeProvider.TryGetContentType(target, out var ct))
-                {
-                    ctx.Response.ContentType = ct;
-                }
-                else
-                {
-                    ctx.Response.ContentType = target.EndsWith(".html") ? "text/html; charset=utf-8" : "application/octet-stream";
-                }
-                ctx.Response.Headers.CacheControl = p.StartsWith("/assets") ? "public, max-age=31536000, immutable" : "no-cache";
-                await ctx.Response.SendFileAsync(target);
-                return;
-            }
-            string indexFile = Path.Combine(adminWebPath, "index.html");
-            if (File.Exists(indexFile))
-            {
-                ctx.Response.Headers.CacheControl = "no-cache";
-                ctx.Response.ContentType = "text/html; charset=utf-8";
-                await ctx.Response.SendFileAsync(indexFile);
-                return;
-            }
-        }
-    }
-    await next();
-});
-
-// Route static files on public port to wwwroot
-app.UseDefaultFiles();
-app.UseStaticFiles(new StaticFileOptions
-{
-    ContentTypeProvider = contentTypeProvider,
-    OnPrepareResponse = static file => file.Context.Response.Headers.CacheControl =
-        file.Context.Request.Path.StartsWithSegments("/assets")
-            ? "public, max-age=31536000, immutable" : "no-cache"
-});
+app.UseSpectatorStaticSites(security, adminWebPath);
+app.UseRouting();
+app.UseAuthentication();
+app.UseAuthorization();
 app.MapControllers();
 
 Console.WriteLine($"StandaloneSpectator public listening on http://{listen}:{port}");

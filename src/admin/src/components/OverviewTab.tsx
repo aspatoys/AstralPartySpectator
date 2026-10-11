@@ -120,14 +120,14 @@ export function OverviewTab({
                 <td><code className="ip-code">:{security?.publicPort ?? 18743}</code></td>
                 <td><code>0.0.0.0</code></td>
                 <td>玩家公开观战、<code>/query</code> 查询、<code>/health</code> 健康检查</td>
-                <td>管理路由 404 物理隐藏 · 游戏 Mod 永久免检白名单</td>
+                <td>管理路由返回 404 · 所有客户端执行统一限流策略</td>
                 <td><span className="status-pill tone-success">运行中</span></td>
               </tr>
               <tr>
                 <td><strong style={{ color: '#34d399' }}>控制与管理平面</strong></td>
                 <td><code className="ip-code">:{security?.adminPort ?? 18744}</code></td>
                 <td><code>0.0.0.0</code></td>
-                <td>控制台仪表盘、安全风控、请求全量审计、凭据导入</td>
+                <td>控制台仪表盘、安全风控、请求审计、凭据导入</td>
                 <td>物理端口隔离 · 严格阻断 <code>/query</code> 业务调用 · 防暴力破解</td>
                 <td><span className="status-pill tone-success">独立守护</span></td>
               </tr>
@@ -135,7 +135,7 @@ export function OverviewTab({
                 <td><strong style={{ color: '#c084fc' }}>数据持久化存储</strong></td>
                 <td>-</td>
                 <td>磁盘持久化卷</td>
-                <td>累计统计计数 (JSON) + 全量载荷请求历史 (SQLite 数据库)</td>
+                <td>累计统计计数 (JSON) + 有保留期限的请求历史 (SQLite 数据库)</td>
                 <td>掉电保护 · 容器重启历史无缝续存 · 自动规则存盘</td>
                 <td><span className="status-pill tone-info">{snapshot.persisted ? '已持久化' : '内存实时模式'}</span></td>
               </tr>
@@ -152,7 +152,7 @@ export function OverviewTab({
             <span className="panel-desc">实时捕获的最新进站请求流量明细与载荷快照</span>
           </div>
           <button className="ghost-btn" onClick={onNavigateToRequests}>
-            <Icon name="list" size={14} /> 查看全量请求日志 ({number.format(snapshot.totalRequests)}) →
+            <Icon name="list" size={14} /> 查看保留期内请求日志 ({number.format(snapshot.totalRequests)}) →
           </button>
         </div>
         <div className="table-responsive">

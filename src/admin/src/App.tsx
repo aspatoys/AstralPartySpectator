@@ -286,9 +286,11 @@ export function App() {
             </button>
           </div>
 
-          <a href={`${ROOT}/logout`} className="ghost-btn logout-btn" title="退出登录">
-            <Icon name="logout" size={16} /> <span>退出</span>
-          </a>
+          <form action={`${ROOT}/logout`} method="post">
+            <button type="submit" className="ghost-btn logout-btn" title="退出登录">
+              <Icon name="logout" size={16} /> <span>退出</span>
+            </button>
+          </form>
         </div>
       </header>
 

@@ -25,10 +25,16 @@ public sealed partial class StatsCollector : IDisposable
     readonly Dictionary<string, long> byHour = new(StringComparer.Ordinal);
     readonly Queue<Entry> recent = new();
 
-    public StatsCollector(string? filePath = null, Action<string>? log = null)
+    readonly AuditStorageOptions auditOptions;
+    const int HourRetention = 72;
+    DateTime lastHourPrune;
+
+    public StatsCollector(string? filePath = null, Action<string>? log = null, AuditStorageOptions? auditOptions = null)
     {
         this.filePath = string.IsNullOrWhiteSpace(filePath) ? null : filePath;
         this.log = log;
+        this.auditOptions = auditOptions ?? AuditStorageOptions.FromEnvironment();
+        this.auditOptions.Validate();
         Load();
         InitializeHistory();
     }
@@ -51,7 +57,10 @@ public sealed partial class StatsCollector : IDisposable
             Bump(byUa, Clip(ua, 200));
             Bump(byStatus, status.ToString());
             Bump(byDay, now.ToString("yyyy-MM-dd"));
-            Bump(byHour, now.ToString("yyyy-MM-dd HH:00"));
+            PruneHours(now);
+            var hour = now.ToString("yyyy-MM-dd HH:00", System.Globalization.CultureInfo.InvariantCulture);
+            byHour.TryGetValue(hour, out var hourlyCount);
+            byHour[hour] = hourlyCount + 1;
             var entry = new Entry(now, Clip(ip, 200), Clip(ctx.Request.Method, 32), Clip(path, 2048), status, Clip(ua, 200), ext, Clip(content ?? "", 4096));
             recent.Enqueue(entry);
             while (recent.Count > RecentMax) recent.Dequeue();
@@ -66,10 +75,23 @@ public sealed partial class StatsCollector : IDisposable
         map[key] = 1;
     }
 
+    void PruneHours(DateTime now)
+    {
+        var current = new DateTime(now.Year, now.Month, now.Day, now.Hour, 0, 0, DateTimeKind.Utc);
+        if (lastHourPrune == current) return;
+        lastHourPrune = current;
+        foreach (var key in byHour.Keys.ToArray())
+            if (!DateTime.TryParseExact(key, "yyyy-MM-dd HH:00", System.Globalization.CultureInfo.InvariantCulture,
+                System.Globalization.DateTimeStyles.AssumeUniversal | System.Globalization.DateTimeStyles.AdjustToUniversal,
+                out var hour) || hour < current.AddHours(1 - HourRetention) || hour > current)
+                byHour.Remove(key);
+    }
+
     public object Snapshot()
     {
         lock (gate)
         {
+            PruneHours(DateTime.UtcNow);
             return new
             {
                 startedUtc = processStartedUtc,
@@ -77,6 +99,7 @@ public sealed partial class StatsCollector : IDisposable
                 uptimeSeconds = (long)(DateTime.UtcNow - processStartedUtc).TotalSeconds,
                 persisted = filePath != null,
                 statsFile = filePath,
+                audit = AuditSnapshot(),
                 totalRequests = total,
                 externalRequests = external,
                 lanRequests = lan,

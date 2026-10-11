@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
+using System.Net;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 
@@ -44,6 +45,9 @@ public sealed class SecurityManager
 
     readonly string? rulesFilePath;
     readonly object rulesGate = new();
+    readonly object stateGate = new();
+    public const int MaxTrackedIps = 4096;
+    long nextCleanup;
 
     readonly ConcurrentDictionary<string, IpBanEntry> blacklistedIps = new(StringComparer.OrdinalIgnoreCase);
     readonly ConcurrentDictionary<string, IpWhitelistEntry> whitelistedIps = new(StringComparer.OrdinalIgnoreCase);
@@ -62,10 +66,13 @@ public sealed class SecurityManager
 
     // Configurable Policies
     public bool RateLimitEnabled { get; set; }
-    public int RateLimitPerMinute { get; set; } = 60;
+    int rateLimitPerMinute = 60;
+    public int RateLimitPerMinute { get => Volatile.Read(ref rateLimitPerMinute); set => Volatile.Write(ref rateLimitPerMinute, Math.Clamp(value, 1, 600)); }
     public bool AutoJailEnabled { get; set; } = true;
-    public int AutoJailMinutes { get; set; } = 15;
-    public int AutoJailThreshold { get; set; } = 8;
+    int autoJailMinutes = 15;
+    public int AutoJailMinutes { get => Volatile.Read(ref autoJailMinutes); set => Volatile.Write(ref autoJailMinutes, Math.Clamp(value, 1, 1440)); }
+    int autoJailThreshold = 8;
+    public int AutoJailThreshold { get => Volatile.Read(ref autoJailThreshold); set => Volatile.Write(ref autoJailThreshold, Math.Clamp(value, 1, 100)); }
     public bool UaFilterEnabled { get; set; } = true;
     public bool BlockEmptyUa { get; set; } = true;
     public bool WafAttackDetectionEnabled { get; set; } = true;
@@ -93,22 +100,13 @@ public sealed class SecurityManager
     public bool IsAdminPort(HttpContext ctx) => ctx.Connection.LocalPort == AdminPort;
     public bool IsPublicPort(HttpContext ctx) => ctx.Connection.LocalPort == PublicPort;
 
-    /// <summary>
-    /// Checks if User-Agent is trusted (e.g. AstralParty.Toys Mod tool or HandViewerMod).
-    /// </summary>
-    public static bool IsTrustedClient(string ua)
+    static string NormalizeIp(string ip)
     {
-        if (string.IsNullOrWhiteSpace(ua)) return false;
-        return ua.Contains("AstralParty.Toys", StringComparison.OrdinalIgnoreCase)
-            || ua.Contains("HandViewerMod", StringComparison.OrdinalIgnoreCase);
+        if (!IPAddress.TryParse(ip?.Trim(), out var address)) throw new ArgumentException("A valid IP address is required.");
+        return (address.IsIPv4MappedToIPv6 ? address.MapToIPv4() : address).ToString();
     }
 
-    public bool IsWhitelisted(string ip)
-    {
-        if (string.IsNullOrWhiteSpace(ip)) return false;
-        return whitelistedIps.ContainsKey(ip);
-    }
-
+    public bool IsWhitelisted(string ip) => IPAddress.TryParse(ip, out _) && whitelistedIps.ContainsKey(NormalizeIp(ip));
     public bool CheckAdminAccess(HttpContext ctx, out string reason)
     {
         reason = string.Empty;
@@ -133,17 +131,18 @@ public sealed class SecurityManager
 
         if (IsWhitelisted(ip)) return true;
 
+        ip = NormalizeIp(ip);
         // Check Blacklist
         if (blacklistedIps.TryGetValue(ip, out var ban))
         {
             if (ban.IsExpired)
             {
-                blacklistedIps.TryRemove(ip, out _);
+                ((ICollection<KeyValuePair<string, IpBanEntry>>)blacklistedIps).Remove(new(ip, ban));
             }
             else
             {
                 reason = string.IsNullOrWhiteSpace(ban.Reason) ? "ip_blacklisted" : ban.Reason;
-                blacklistedIps[ip] = ban with { HitCount = ban.HitCount + 1 };
+                blacklistedIps.TryUpdate(ip, ban with { HitCount = ban.HitCount + 1 }, ban);
                 Interlocked.Increment(ref blacklistBlockedCount);
                 return false;
             }
@@ -154,7 +153,7 @@ public sealed class SecurityManager
         {
             if (DateTime.UtcNow > jail.ExpiresUtc)
             {
-                jailedIps.TryRemove(ip, out _);
+                ((ICollection<KeyValuePair<string, (DateTime ExpiresUtc, string Reason)>>)jailedIps).Remove(new(ip, jail));
             }
             else
             {
@@ -201,7 +200,7 @@ public sealed class SecurityManager
     {
         reason = string.Empty;
         if (!UaFilterEnabled) return false;
-        if (IsTrustedClient(ua)) return false;
+
 
         string trimmed = ua?.Trim() ?? string.Empty;
         if (trimmed.Length == 0)
@@ -247,43 +246,50 @@ public sealed class SecurityManager
         retryAfterSeconds = 0;
 
         if (!RateLimitEnabled) return true;
-        if (IsTrustedClient(ua)) return true;
+
         if (IsWhitelisted(ip)) return true;
 
-        long now = Stopwatch.GetTimestamp();
-        var counter = rateCounters.GetOrAdd(ip, _ => new IpRateCounter());
-
-        lock (counter)
+        ip = NormalizeIp(ip);
+        lock (stateGate)
         {
+            long now = Stopwatch.GetTimestamp();
+            CleanupState(now);
+            if (!rateCounters.TryGetValue(ip, out var counter))
+            {
+                if (rateCounters.Count >= MaxTrackedIps)
+                {
+                    remaining = 0;
+                    retryAfterSeconds = 60;
+                    Interlocked.Increment(ref rateLimitedCount);
+                    return false;
+                }
+                rateCounters[ip] = counter = new IpRateCounter();
+            }
             counter.Cleanup(now);
             if (counter.Count >= limit)
             {
-                retryAfterSeconds = Math.Max(1, (int)((counter.OldestTimestamp + Stopwatch.Frequency * 60 - now) / Stopwatch.Frequency));
+                retryAfterSeconds = Math.Max(1, (int)Math.Ceiling((counter.OldestTimestamp + Stopwatch.Frequency * 60 - now) / (double)Stopwatch.Frequency));
                 remaining = 0;
                 Interlocked.Increment(ref rateLimitedCount);
-
-                // Auto-Jail tracking on consecutive violations
                 if (AutoJailEnabled)
                 {
-                    var abuse = abuseCounters.GetOrAdd(ip, _ => new IpAbuseCounter());
-                    int abuseCount = abuse.RecordAndCount(now);
-                    if (abuseCount >= AutoJailThreshold)
+                    if (!abuseCounters.TryGetValue(ip, out var abuse) && abuseCounters.Count < MaxTrackedIps)
+                        abuseCounters[ip] = abuse = new IpAbuseCounter();
+                    if (abuse != null && abuse.RecordAndCount(now) >= AutoJailThreshold &&
+                        (jailedIps.ContainsKey(ip) || jailedIps.Count < MaxTrackedIps))
                     {
-                        var expire = DateTime.UtcNow.AddMinutes(AutoJailMinutes);
-                        jailedIps[ip] = (expire, $"Rate limit abuse ({abuseCount} strikes in 1m)");
+                        jailedIps[ip] = (DateTime.UtcNow.AddMinutes(AutoJailMinutes), "Rate limit abuse");
                         Interlocked.Increment(ref autoJailCount);
                         RecordIncident("auto_jail", "high", "rate_limit_consecutive_abuse", ip, true, "ANY", "/query", ua, $"Jailed for {AutoJailMinutes} minutes");
                     }
                 }
                 return false;
             }
-
             counter.Record(now);
             remaining = Math.Max(0, limit - counter.Count);
             return true;
         }
     }
-
     public void RecordIncident(string category, string severity, string reason, string ip, bool external, string method, string path, string ua, string detail)
     {
         var incident = new SecurityIncident(
@@ -309,32 +315,41 @@ public sealed class SecurityManager
 
     public void RecordLoginFailure(string ip)
     {
-        loginFailures.AddOrUpdate(ip,
-            (1, DateTime.UtcNow),
-            (_, existing) => (existing.Failures + 1, DateTime.UtcNow));
+        ip = NormalizeIp(ip);
+        lock (stateGate)
+        {
+            CleanupState(Stopwatch.GetTimestamp());
+            if (loginFailures.TryGetValue(ip, out var existing))
+                loginFailures[ip] = (Math.Min(5, existing.Failures + 1), DateTime.UtcNow);
+            else if (loginFailures.Count < MaxTrackedIps) loginFailures[ip] = (1, DateTime.UtcNow);
+        }
     }
 
     public void ResetLoginFailures(string ip)
     {
-        loginFailures.TryRemove(ip, out _);
+        lock (stateGate) loginFailures.TryRemove(NormalizeIp(ip), out _);
     }
 
     public bool IsLoginBlocked(string ip)
     {
-        if (loginFailures.TryGetValue(ip, out var val))
+        ip = NormalizeIp(ip);
+        lock (stateGate)
         {
-            if (val.Failures >= 5 && DateTime.UtcNow - val.LastAttempt < TimeSpan.FromMinutes(30))
-                return true;
-            if (DateTime.UtcNow - val.LastAttempt >= TimeSpan.FromMinutes(30))
+            CleanupState(Stopwatch.GetTimestamp());
+            if (loginFailures.TryGetValue(ip, out var val))
+            {
+                if (DateTime.UtcNow - val.LastAttempt < TimeSpan.FromMinutes(30)) return val.Failures >= 5;
                 loginFailures.TryRemove(ip, out _);
+            }
+            // Do not evict active failures to admit a flood of new identities.
+            return loginFailures.Count >= MaxTrackedIps;
         }
-        return false;
     }
-
     // IP Blacklist Management
     public void AddBlacklist(string ip, string reason, int hours = 0)
     {
-        if (string.IsNullOrWhiteSpace(ip)) return;
+        ip = NormalizeIp(ip);
+        if (hours is < 0 or > 8760) throw new ArgumentException("Ban duration must be between 0 and 8760 hours.");
         DateTime? expires = hours > 0 ? DateTime.UtcNow.AddHours(hours) : null;
         blacklistedIps[ip.Trim()] = new IpBanEntry(ip.Trim(), string.IsNullOrWhiteSpace(reason) ? "manual_block" : reason.Trim(), DateTime.UtcNow, expires, 0);
         SaveRules();
@@ -342,33 +357,33 @@ public sealed class SecurityManager
 
     public void RemoveBlacklist(string ip)
     {
-        if (string.IsNullOrWhiteSpace(ip)) return;
+        ip = NormalizeIp(ip);
         blacklistedIps.TryRemove(ip.Trim(), out _);
-        jailedIps.TryRemove(ip.Trim(), out _);
-        loginFailures.TryRemove(ip.Trim(), out _);
+        lock (stateGate) jailedIps.TryRemove(ip.Trim(), out _);
+        lock (stateGate) loginFailures.TryRemove(ip.Trim(), out _);
         SaveRules();
     }
 
     // IP Whitelist Management
     public void AddWhitelist(string ip, string note)
     {
-        if (string.IsNullOrWhiteSpace(ip)) return;
+        ip = NormalizeIp(ip);
         whitelistedIps[ip.Trim()] = new IpWhitelistEntry(ip.Trim(), note?.Trim() ?? string.Empty, DateTime.UtcNow);
         SaveRules();
     }
 
     public void RemoveWhitelist(string ip)
     {
-        if (string.IsNullOrWhiteSpace(ip)) return;
+        ip = NormalizeIp(ip);
         whitelistedIps.TryRemove(ip.Trim(), out _);
         SaveRules();
     }
 
     public void Unjail(string ip)
     {
-        if (string.IsNullOrWhiteSpace(ip)) return;
-        jailedIps.TryRemove(ip.Trim(), out _);
-        loginFailures.TryRemove(ip.Trim(), out _);
+        ip = NormalizeIp(ip);
+        lock (stateGate) jailedIps.TryRemove(ip.Trim(), out _);
+        lock (stateGate) loginFailures.TryRemove(ip.Trim(), out _);
     }
 
     // Custom UA Management
@@ -462,7 +477,7 @@ public sealed class SecurityManager
             blockEmptyUa = BlockEmptyUa,
             wafAttackDetectionEnabled = WafAttackDetectionEnabled,
             adminLanOnly = AdminLanOnly,
-            trustedClients = new[] { "AstralParty.Toys Mod/*", "HandViewerMod" },
+            trustedClients = Array.Empty<string>(),
             blockedUaCount = Interlocked.Read(ref blockedUaCount),
             rateLimitedCount = Interlocked.Read(ref rateLimitedCount),
             autoJailCount = Interlocked.Read(ref autoJailCount),
@@ -479,17 +494,29 @@ public sealed class SecurityManager
 
     void CleanupExpired()
     {
-        var now = DateTime.UtcNow;
+        lock (stateGate) CleanupState(Stopwatch.GetTimestamp(), force: true);
         foreach (var kv in blacklistedIps)
-        {
-            if (kv.Value.IsExpired) blacklistedIps.TryRemove(kv.Key, out _);
-        }
-        foreach (var kv in jailedIps)
-        {
-            if (now > kv.Value.ExpiresUtc) jailedIps.TryRemove(kv.Key, out _);
-        }
+            if (kv.Value.IsExpired) ((ICollection<KeyValuePair<string, IpBanEntry>>)blacklistedIps).Remove(kv);
     }
 
+    // Called under stateGate; all counter mutations share this lock so pruning cannot detach an active counter.
+    void CleanupState(long timestamp, bool force = false)
+    {
+        if (!force && timestamp < nextCleanup) return;
+        nextCleanup = timestamp + Stopwatch.Frequency * 30;
+        var now = DateTime.UtcNow;
+        foreach (var kv in rateCounters)
+        {
+            kv.Value.Cleanup(timestamp);
+            if (kv.Value.Count == 0) rateCounters.TryRemove(kv.Key, out _);
+        }
+        foreach (var kv in abuseCounters)
+            if (timestamp - kv.Value.LastSeen >= Stopwatch.Frequency * 60) abuseCounters.TryRemove(kv.Key, out _);
+        foreach (var kv in loginFailures)
+            if (now - kv.Value.LastAttempt >= TimeSpan.FromMinutes(30)) loginFailures.TryRemove(kv.Key, out _);
+        foreach (var kv in jailedIps)
+            if (now >= kv.Value.ExpiresUtc) ((ICollection<KeyValuePair<string, (DateTime ExpiresUtc, string Reason)>>)jailedIps).Remove(kv);
+    }
     sealed class PersistedRules
     {
         public bool RateLimitEnabled { get; set; }
@@ -565,13 +592,13 @@ public sealed class SecurityManager
                 blacklistedIps.Clear();
                 foreach (var ban in data.Blacklist)
                 {
-                    if (!ban.IsExpired) blacklistedIps[ban.Ip] = ban;
+                    if (!ban.IsExpired && IPAddress.TryParse(ban.Ip, out _)) { var ip = NormalizeIp(ban.Ip); blacklistedIps[ip] = ban with { Ip = ip }; }
                 }
 
                 whitelistedIps.Clear();
                 foreach (var wl in data.Whitelist)
                 {
-                    whitelistedIps[wl.Ip] = wl;
+                    if (IPAddress.TryParse(wl.Ip, out _)) { var ip = NormalizeIp(wl.Ip); whitelistedIps[ip] = wl with { Ip = ip }; }
                 }
 
                 customBlockedUas.Clear();
@@ -594,7 +621,7 @@ public sealed class SecurityManager
         public void Cleanup(long now)
         {
             long cutoff = now - (Stopwatch.Frequency * 60);
-            while (timestamps.Count > 0 && timestamps.Peek() < cutoff)
+            while (timestamps.Count > 0 && timestamps.Peek() <= cutoff)
             {
                 timestamps.Dequeue();
             }
@@ -609,10 +636,13 @@ public sealed class SecurityManager
     sealed class IpAbuseCounter
     {
         readonly Queue<long> strikes = new();
+        public long LastSeen { get; private set; }
 
         public int RecordAndCount(long now)
         {
             long cutoff = now - (Stopwatch.Frequency * 60);
+            LastSeen = now;
+            if (strikes.Count >= 100) strikes.Dequeue();
             strikes.Enqueue(now);
             while (strikes.Count > 0 && strikes.Peek() < cutoff)
             {

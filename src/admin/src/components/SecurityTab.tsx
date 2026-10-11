@@ -294,7 +294,7 @@ export function SecurityTab({
                   </label>
                 </div>
                 <div className="policy-status-text">
-                  永久受信任白名单: <code>AstralParty.Toys Mod</code> 与 <code>HandViewerMod</code>
+                  所有客户端均执行相同的限流和 UA 检查；仅显式配置的 IP 白名单可豁免。
                 </div>
               </div>
 
@@ -652,13 +652,9 @@ export function SecurityTab({
           <section className="dash-panel">
             <div className="rule-box trusted-box">
               <div className="rule-title">
-                <span className="dot dot-emerald" /> 内置受信任工具白名单 (永久生效)
+                <span className="dot dot-emerald" /> 客户端身份与限流
               </div>
-              <p className="rule-desc">以下游戏内客户端工具已被底层核心引擎信任，不受限流影响：</p>
-              <ul className="rule-list">
-                <li><code>AstralParty.Toys Mod/*</code> (吉星派对官方模组)</li>
-                <li><code>HandViewerMod</code> (吉星派对手牌查看器)</li>
-              </ul>
+              <p className="rule-desc">User-Agent 仅用于客户端识别，不授予信任或限流豁免。游戏 Mod 与浏览器均受相同规则约束。</p>
             </div>
           </section>
         </div>
