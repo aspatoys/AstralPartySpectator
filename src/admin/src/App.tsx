@@ -16,12 +16,15 @@ import { RequestsTab } from './components/RequestsTab'
 import { SecurityTab } from './components/SecurityTab'
 import { RequestInspectorModal } from './components/RequestInspectorModal'
 import { QuickBlockModal } from './components/QuickBlockModal'
+import { ClientActivityTab } from './components/ClientActivityTab'
+import { EndpointPoliciesTab } from './components/EndpointPoliciesTab'
 
 export function App() {
   const [snapshot, setSnapshot] = useState<Snapshot | null>(null)
   const [security, setSecurity] = useState<SecuritySnapshot | null>(null)
   const [activeTab, setActiveTab] = useState<Tab>('overview')
   const [unauthorized, setUnauthorized] = useState(false)
+  const handleUnauthorized = useCallback(() => setUnauthorized(true), [])
   const [refreshInterval, setRefreshInterval] = useState<number>(5)
   const [refreshing, setRefreshing] = useState(false)
   const [, setLastRefreshed] = useState<Date>(new Date())
@@ -386,10 +389,14 @@ export function App() {
           <Icon name="shield" size={16} /> 安全风控与 WAF 防护
           {totalSecurityBlocks > 0 && <span className="tab-pill-badge">{totalSecurityBlocks}</span>}
         </button>
+        <button className={`tab-btn ${activeTab === 'clients' ? 'active' : ''}`} onClick={() => setActiveTab('clients')}>客户端与查询活动</button>
+        <button className={`tab-btn ${activeTab === 'endpoints' ? 'active' : ''}`} onClick={() => setActiveTab('endpoints')}>接口开关</button>
       </nav>
 
       {/* Main Tab Views */}
       <main className="tab-content">
+        {activeTab === 'clients' && <ClientActivityTab refreshInterval={refreshInterval} onUnauthorized={handleUnauthorized} />}
+        {activeTab === 'endpoints' && <EndpointPoliciesTab onUnauthorized={handleUnauthorized} />}
         {activeTab === 'overview' && (
           <OverviewTab
             snapshot={snapshot}
@@ -402,7 +409,7 @@ export function App() {
         )}
 
         {activeTab === 'requests' && (
-          <RequestsTab onInspect={setInspectEntry} />
+          <RequestsTab onInspect={setInspectEntry} refreshInterval={refreshInterval} onUnauthorized={handleUnauthorized} />
         )}
 
         {activeTab === 'security' && (
@@ -442,6 +449,7 @@ export function App() {
       {/* Request Inspection Modal */}
       {inspectEntry && (
         <RequestInspectorModal
+          refreshInterval={refreshInterval}
           entry={inspectEntry}
           copied={copied}
           onClose={() => setInspectEntry(null)}

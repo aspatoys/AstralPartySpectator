@@ -3,7 +3,7 @@ import { Entry, RequestPage, Source } from '../types'
 import { ROOT, dateTime, timeAgo, number, statusTone, clientBadge } from '../utils'
 import { Icon } from './Icon'
 
-export function RequestsTab({ onInspect }: { onInspect: (entry: Entry) => void }) {
+export function RequestsTab({ onInspect, refreshInterval, onUnauthorized }: { onInspect: (entry: Entry) => void; refreshInterval: number; onUnauthorized: () => void }) {
   const [text, setText] = useState('')
   const [source, setSource] = useState<Source>('all')
   const [page, setPage] = useState(1)
@@ -12,7 +12,10 @@ export function RequestsTab({ onInspect }: { onInspect: (entry: Entry) => void }
   const [fetchError, setFetchError] = useState<string | null>(null)
   const [data, setData] = useState<RequestPage | null>(null)
 
-  const fetchRequests = useCallback(async () => {
+  const [autoRefresh, setAutoRefresh] = useState(true)
+  const [lastUpdated, setLastUpdated] = useState('')
+  const [revision, setRevision] = useState(0)
+  const fetchRequests = useCallback(async (signal: AbortSignal) => {
     try {
       setLoading(true)
       setFetchError(null)
@@ -26,27 +29,40 @@ export function RequestsTab({ onInspect }: { onInspect: (entry: Entry) => void }
       })
       const res = await fetch(`${ROOT}/api/requests?${params}`, {
         credentials: 'same-origin',
-        cache: 'no-store'
+        cache: 'no-store', signal
       })
+      if (res.status === 401) { onUnauthorized(); return }
       if (!res.ok) throw new Error(`HTTP ${res.status}`)
       const next = await res.json() as RequestPage
-      setData(next)
+      if (!signal.aborted) { setData(next); setLastUpdated(new Date().toLocaleTimeString()) }
     } catch (err: any) {
-      setFetchError(err?.message || '请求日志获取失败')
+      if (!signal.aborted) setFetchError(err?.message || '请求日志获取失败')
     } finally {
-      setLoading(false)
+      if (!signal.aborted) setLoading(false)
     }
-  }, [text, source, page, pageSize])
+  }, [text, source, page, pageSize, onUnauthorized])
 
   useEffect(() => {
-    const t = setTimeout(fetchRequests, 200)
-    return () => clearTimeout(t)
-  }, [fetchRequests])
+    const controller = new AbortController()
+    let timer: ReturnType<typeof setTimeout>
+    const run = async () => {
+      await fetchRequests(controller.signal)
+      if (!controller.signal.aborted && autoRefresh && refreshInterval > 0)
+        timer = setTimeout(run, refreshInterval * 1000)
+    }
+    timer = setTimeout(run, 200)
+    return () => { controller.abort(); clearTimeout(timer) }
+  }, [fetchRequests, autoRefresh, refreshInterval, revision])
 
   const totalPages = data ? Math.max(1, Math.ceil(data.total / data.pageSize)) : 1
 
   return (
     <div className="dash-panel requests-panel">
+      <div className="filter-toolbar">
+        <label><input type="checkbox" checked={autoRefresh} onChange={e => setAutoRefresh(e.target.checked)} /> 自动刷新日志与内容</label>
+        <span className="filter-label">{autoRefresh && refreshInterval > 0 ? `每 ${refreshInterval} 秒刷新当前页` : '已暂停'}{lastUpdated && ` · 更新于 ${lastUpdated}`}</span>
+        <button className="ghost-btn" disabled={loading} onClick={() => setRevision(v => v + 1)}>立即刷新</button>
+      </div>
       {/* Filter Toolbar */}
       <div className="filter-toolbar">
         <div className="search-input-wrap">

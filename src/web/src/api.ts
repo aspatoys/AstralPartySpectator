@@ -22,10 +22,10 @@ export async function api<T>(path: string, body?: object): Promise<T> {
   await configure()
   const response = await fetch(path, { method: body ? 'POST' : 'GET', headers: { Authorization: `Bearer ${token}`, ...(body ? { 'Content-Type': 'application/json' } : {}) }, body: body ? JSON.stringify(body) : undefined, cache: 'no-store', signal: AbortSignal.timeout(body ? 35000 : 8000) })
   if (!response.ok) {
-    const detail = await response.json().catch(() => ({})) as { error?: string; serverError?: number; serverMessage?: string }
+    const detail = await response.json().catch(() => ({})) as { error?: string; message?: string; serverError?: number; serverMessage?: string }
     if (response.status === 401) token = undefined
     const messages: Record<string, string> = { authentication_required: '本地服务尚未载入登录信息。', operation_timeout: '操作超时，请查看服务状态后重试。', unauthorized: '访问令牌失效，请重试。' }
-    throw new ApiError(response.status, `${detail.serverMessage ?? messages[detail.error ?? ''] ?? `请求失败（HTTP ${response.status}）`}`)
+    throw new ApiError(response.status, `${detail.serverMessage ?? (typeof detail.message === 'string' ? detail.message : undefined) ?? messages[detail.error ?? ''] ?? `请求失败（HTTP ${response.status}）`}`)
   }
   return response.json() as Promise<T>
 }
@@ -33,9 +33,9 @@ export async function api<T>(path: string, body?: object): Promise<T> {
 export async function querySnapshot<T>(watchCode: string): Promise<T> {
   const response = await fetch(`/query?id=${encodeURIComponent(watchCode)}`, { cache: 'no-store', signal: AbortSignal.timeout(90000) })
   if (!response.ok) {
-    const detail = await response.json().catch(() => ({})) as { error?: string; serverError?: number; serverMessage?: string }
+    const detail = await response.json().catch(() => ({})) as { error?: string; message?: string; serverError?: number; serverMessage?: string }
     const messages: Record<string, string> = { operation_timeout: '操作超时，请重试。', authentication_required: '本地服务尚未载入认证文件。', query_busy: '查询人数较多，请稍后重试。', rate_limited: '查询过于频繁，请稍后重试。' }
-    throw new ApiError(response.status, `${detail.serverMessage ?? messages[detail.error ?? ''] ?? `请求失败（HTTP ${response.status}）`}`)
+    throw new ApiError(response.status, `${detail.serverMessage ?? (typeof detail.message === 'string' ? detail.message : undefined) ?? messages[detail.error ?? ''] ?? `请求失败（HTTP ${response.status}）`}`)
   }
   return response.json() as Promise<T>
 }

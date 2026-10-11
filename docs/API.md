@@ -284,6 +284,53 @@ React 后台从 `/api/stats` 读取累计统计，从 `/api/requests` 分页查�
 - 分组计数：按路径、IP、User-Agent、状态码、天及最近 72 小时；除滚动小时桶外，分组字典最多保留 2000 个普通键，超出归入 `(other)`；
 - 最近请求明细：时间、来源、IP、方法、路径、状态码、截断 UA，以及允许记录的观战码字段；不保留游戏查询结果、密码、Cookie 或任意请求体。
 
+## 客户端活动、版本策略和接口开关
+
+以下管理 API 均要求管理端口及管理员 Cookie，公共端口返回 404，未登录返回 401。
+
+| 方法与路径 | 用途 |
+|---|---|
+| `GET /api/client-activity?minutes=60&client=&version=&ip=&page=1&pageSize=20` | 最近查询活动；minutes 支持 15/60/360/1440，IP 和版本精确筛选，pageSize 1–100 |
+| `GET /api/client-policies` | 返回 `{ "policies": [...] }` 版本规则 |
+| `POST /api/client-policies` | 按 client/version 新增或覆盖完整规则 |
+| `POST /api/client-policies/remove` | 请求体 `{ "client":"AstralParty.Toys", "version":"1.0.7" }` 移除规则 |
+| `GET /api/endpoint-policies` | 列出可控接口和开关状态 |
+| `POST /api/endpoint-policies` | 保存指定 method/path 的完整开关规则 |
+
+活动响应包含 `totalRequests`、`uniqueIps`、`uniqueWatchCodes`、版本概览 `versions`、按 IP 聚合的 `ips`（含 `watchCodes` 和版本）、分页 `rows`、`total/page/pageSize`，以及 `source/truncated/limitation/fromUtc/toUtc`。版本概览不受 IP/版本筛选影响，其他计数与明细受筛选影响。计数包括失败请求，不代表成功次数；未获取观战码时为 null。SQLite 只扫描窗口内最近 50,000 条，最多展示 500 个版本、100 个 IP、每 IP 30 个观战码；达到展示/扫描上限时 `truncated=true`。内存模式限最近 300 条，界面必须展示 `limitation`。
+
+版本规则示例：
+
+```json
+{
+  "client": "AstralParty.Toys",
+  "version": "1.0.7",
+  "blocked": false,
+  "rateLimitPerMinute": 30,
+  "upgradeMessage": "建议升级至 1.0.8",
+  "latestVersion": "1.0.8",
+  "upgradeUrl": "https://example.com/mod"
+}
+```
+
+`client` 只允许 `AstralParty.Toys` 或 `HandViewerMod`；版本为三段或四段数字，每段 0–65535。`rateLimitPerMinute=null` 表示无附加版本限流，否则 1–600；与通用 IP/全局限制叠加。规则匹配客户端自报 UA，例如 `AstralParty.Toys Mod/1.0.7 (HandViewerMod)`，不提供防伪身份保证。最多保存 1024 条规则，每个版本限流服务最多跟踪 4096 个 IP/版本组合，满载拒绝新组合，过期后释放容量。升级消息最多 300 字，链接只允许 HTTPS。
+
+禁用返回 `403` / `error=client_version_blocked`，版本频率超限返回 `429` / `error=client_version_rate_limited` 并带 `Retry-After`；JSON 同时含 `message/client/version/upgradeMessage/latestVersion/upgradeUrl`。成功查询的响应 JSON 不变，通过以下响应头传递非强制升级提示：
+
+- `X-Spectator-Upgrade-Message`：URL 编码的 UTF-8 提示；客户端需解码。
+- `X-Spectator-Latest-Version`：推荐版本。
+- `X-Spectator-Upgrade-Url`：URL 编码的 HTTPS 升级链接；客户端需解码。
+
+旧 Mod 未读取这些字段时不会自动弹窗；设置提示本身不拦截查询。
+
+接口开关示例：
+
+```json
+{ "path": "/query", "method": "GET", "enabled": false, "statusCode": 503, "message": "查询服务维护中，请稍后重试。" }
+```
+
+可控制 `GET/POST /query`、`GET /health`、`GET /status`、`POST /auth/import`。关闭后返回指定的 400–599 状态码及 `{ "error":"endpoint_disabled", "message":"..." }`，消息 1–500 字；开启后恢复原行为。通用安全与版本策略先执行，授权要求不受开关影响。登录和管理策略接口不能关闭。关闭 `/health` 会影响外部健康检查。两个策略文件与统计文件同目录，保存后立即生效并跨重启保留；请求体校验失败返回 400，持久化失败返回错误且不应用新规则。
+
 ## 错误响应
 
 错误通常包含：

@@ -107,7 +107,7 @@ export type WhitelistItem = {
 
 export type SortKey = keyof Entry
 export type Source = 'all' | 'lan' | 'external'
-export type Tab = 'overview' | 'requests' | 'security'
+export type Tab = 'overview' | 'requests' | 'security' | 'clients' | 'endpoints'
 export type SecuritySubTab = 'policies' | 'bans' | 'whitelist' | 'incidents'
 
 export type RequestPage = {

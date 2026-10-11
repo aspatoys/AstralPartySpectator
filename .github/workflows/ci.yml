@@ -64,6 +64,7 @@ jobs:
       - run: dotnet run --project tests/HistorySmoke/HistorySmoke.csproj -c Release
       - run: dotnet run --project tests/AuditSmoke/AuditSmoke.csproj -c Release
       - run: dotnet run --project tests/SecurityUnitSmoke/SecurityUnitSmoke.csproj -c Release
+      - run: dotnet run --project tests/ClientPolicySmoke/ClientPolicySmoke.csproj -c Release
       - run: dotnet run --project tests/SecurityHttpSmoke/SecurityHttpSmoke.csproj -c Release
 
   security-windows:

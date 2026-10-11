@@ -129,6 +129,26 @@ public sealed class ApiRequestMiddleware
                 await ctx.Response.WriteAsJsonAsync(new { error = "bad_request", message = "Request payload rejected by WAF security policy." });
                 return;
             }
+            if (publicQuery && (HttpMethods.IsGet(ctx.Request.Method) || HttpMethods.IsPost(ctx.Request.Method)))
+            {
+                var identity = ModClientIdentity.Parse(ua);
+                var decision = ctx.RequestServices.GetRequiredService<ClientVersionPolicyService>().Evaluate(identity, ip);
+                if (decision.Rule is { } rule)
+                {
+                    if (rule.UpgradeMessage.Length > 0) ctx.Response.Headers["X-Spectator-Upgrade-Message"] = Uri.EscapeDataString(rule.UpgradeMessage);
+                    if (rule.LatestVersion.Length > 0) ctx.Response.Headers["X-Spectator-Latest-Version"] = rule.LatestVersion;
+                    if (rule.UpgradeUrl.Length > 0) ctx.Response.Headers["X-Spectator-Upgrade-Url"] = Uri.EscapeDataString(rule.UpgradeUrl);
+                }
+                if (!decision.Allowed)
+                {
+                    ctx.Response.StatusCode = decision.StatusCode;
+                    if (decision.RetryAfterSeconds > 0) ctx.Response.Headers.RetryAfter = decision.RetryAfterSeconds.ToString();
+                    await ctx.Response.WriteAsJsonAsync(new { error = decision.Error, message = decision.Message,
+                        client = identity.Client, version = identity.Version, upgradeMessage = decision.Rule?.UpgradeMessage,
+                        latestVersion = decision.Rule?.LatestVersion, upgradeUrl = decision.Rule?.UpgradeUrl });
+                    return;
+                }
+            }
             await next(ctx);
         }
         catch (OperationCanceledException) { if (!ctx.Response.HasStarted) ctx.Response.StatusCode = 408; }

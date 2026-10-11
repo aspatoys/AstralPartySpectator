@@ -45,6 +45,10 @@ try
     builder.Services.AddSingleton(stats);
     builder.Services.AddSingleton(auth);
     builder.Services.AddSingleton(queries);
+    var versionPolicies = new ClientVersionPolicyService(Path.Combine(directory.FullName, "client-policies.json"), clock);
+    var endpointPolicies = new EndpointPolicyService(Path.Combine(directory.FullName, "endpoint-policies.json"));
+    builder.Services.AddSingleton(versionPolicies);
+    builder.Services.AddSingleton(endpointPolicies);
     builder.Services.AddSingleton<Action<string>>(_ => { });
     builder.Services.AddAdminAuthentication();
     builder.Services.AddControllers().AddApplicationPart(typeof(AdminController).Assembly);
@@ -55,6 +59,7 @@ try
     app.UseRouting();
     app.UseAuthentication();
     app.UseAuthorization();
+    app.UseMiddleware<EndpointPolicyMiddleware>();
     app.MapControllers();
     await app.StartAsync();
 
@@ -95,7 +100,38 @@ try
     try { await queries.QueryAsync("123456", CancellationToken.None); throw new Exception("Expected missing auth"); }
     catch (InvalidOperationException) { } // cancellation/failure did not leak any slot
 
+    await Status(HttpMethod.Get, adminUrl + "/api/client-activity", 401);
+    await Status(HttpMethod.Get, adminUrl + "/api/client-policies", 401);
+    await Status(HttpMethod.Get, adminUrl + "/api/endpoint-policies", 401);
+    await Status(HttpMethod.Get, publicUrl + "/api/client-activity", 404);
     string firstCookie = await Login(), secondCookie = await Login();
+    await Status(HttpMethod.Get, adminUrl + "/api/client-activity", 200, firstCookie);
+    await Status(HttpMethod.Get, adminUrl + "/api/client-activity?minutes=999", 400, firstCookie);
+    await SaveRule("/api/client-policies", new { client = "AstralParty.Toys", version = "1.0.7", blocked = true, upgradeMessage = "请升级到新版", latestVersion = "1.0.8", upgradeUrl = "https://example.org/mod" }, firstCookie);
+    using (var request = new HttpRequestMessage(HttpMethod.Get, publicUrl + "/query?id=VERSIONTEST"))
+    {
+        request.Headers.UserAgent.ParseAdd("AstralParty.Toys Mod/1.0.7 (HandViewerMod)");
+        using var response = await client.SendAsync(request);
+        Assert(response.StatusCode == HttpStatusCode.Forbidden, "version disable enforced on public query");
+        using var body = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        Assert(body.RootElement.GetProperty("error").GetString() == "client_version_blocked", "version block response");
+        Assert(response.Headers.GetValues("X-Spectator-Latest-Version").Single() == "1.0.8", "upgrade header");
+        Assert(Uri.UnescapeDataString(response.Headers.GetValues("X-Spectator-Upgrade-Message").Single()) == "请升级到新版", "Unicode upgrade header encoded safely");
+    }
+    await SaveRule("/api/endpoint-policies", new { path = "/health", method = "GET", enabled = false, statusCode = 451, message = "测试维护消息" }, firstCookie);
+    using (var response = await client.GetAsync(publicUrl + "/health"))
+    {
+        Assert((int)response.StatusCode == 451, "custom endpoint error code");
+        using var body = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        Assert(body.RootElement.GetProperty("message").GetString() == "测试维护消息", "custom endpoint message");
+    }
+    await SaveRule("/api/endpoint-policies", new { path = "/health", method = "GET", enabled = true, statusCode = 503, message = "维护" }, firstCookie);
+    await Status(HttpMethod.Get, publicUrl + "/health", 200);
+    await SaveRule("/api/endpoint-policies", new { path = "/auth/import", method = "POST", enabled = false, statusCode = 503, message = "维护" }, firstCookie);
+    await Status(HttpMethod.Post, adminUrl + "/auth/import", 401);
+    await Status(HttpMethod.Post, adminUrl + "/auth/import", 503, firstCookie);
+    await SaveRule("/api/endpoint-policies", new { path = "/auth/import", method = "POST", enabled = true, statusCode = 503, message = "维护" }, firstCookie);
+    await SaveRule("/api/client-policies/remove", new { client = "AstralParty.Toys", version = "1.0.7" }, firstCookie);
     Assert(firstCookie != secondCookie, "independent login tickets");
     await Status(HttpMethod.Get, adminUrl + "/api/stats", 200, firstCookie);
     await Status(HttpMethod.Get, adminUrl + "/api/stats", 200, secondCookie);
@@ -157,6 +193,14 @@ try
     await VerifyTransportCancellation();
     Console.WriteLine("HTTP security smoke passed: port isolation, static traversal, authenticated import, independent sessions, logout replay, expiry, CSRF, trusted proxies, login lock, audit redaction and cancellation.");
 
+    async Task SaveRule(string path, object value, string cookie)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Post, adminUrl + path);
+        request.Headers.Add("Cookie", cookie);
+        request.Content = new StringContent(JsonSerializer.Serialize(value), Encoding.UTF8, "application/json");
+        using var response = await client.SendAsync(request);
+        Assert(response.StatusCode == HttpStatusCode.OK, "save policy " + path + ": " + await response.Content.ReadAsStringAsync());
+    }
     HttpRequestMessage LoginRequest(string password) => new(HttpMethod.Post, adminUrl + "/login")
     {
         Content = new FormUrlEncodedContent(new Dictionary<string, string> { ["password"] = password })

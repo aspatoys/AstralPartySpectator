@@ -69,6 +69,9 @@ if (!string.IsNullOrWhiteSpace(statsFile))
 securityRulesPath ??= Path.Combine(dataPath ?? AppContext.BaseDirectory, "security.rules.json");
 var security = new SecurityManager(port, adminPort, rateLimitEnabled, rateLimitPerMinute, securityRulesPath);
 builder.Services.AddSingleton(security);
+var policyDirectory = Path.GetDirectoryName(Path.GetFullPath(securityRulesPath))!;
+builder.Services.AddSingleton(new ClientVersionPolicyService(Path.Combine(policyDirectory, "client-policies.json")));
+builder.Services.AddSingleton(new EndpointPolicyService(Path.Combine(policyDirectory, "endpoint-policies.json")));
 builder.Services.AddSingleton(new AccessSettings(
     Environment.GetEnvironmentVariable("SPECTATOR_ALLOWED_HOSTS") ?? "*", adminPassword, port, adminPort));
 builder.Services.AddSingleton<Action<string>>(Log);
@@ -89,6 +92,7 @@ app.UseSpectatorStaticSites(security, adminWebPath);
 app.UseRouting();
 app.UseAuthentication();
 app.UseAuthorization();
+app.UseMiddleware<EndpointPolicyMiddleware>();
 app.MapControllers();
 
 Console.WriteLine($"StandaloneSpectator public listening on http://{listen}:{port}");
