@@ -38,6 +38,7 @@ function App() {
   const [ready, setReady] = useState(false)
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('输入观战码后查询')
+  const [serviceNotice, setServiceNotice] = useState<string | null>(null)
   const [updatedAt, setUpdatedAt] = useState(0)
   const [isDemo, setIsDemo] = useState(false)
   const [toastMsg, setToastMsg] = useState<string | null>(null)
@@ -71,9 +72,15 @@ function App() {
         if (!disposed) {
           setService(status)
           setReady(true)
+          setServiceNotice(null)
         }
-      } catch {
-        if (!disposed) setReady(false)
+      } catch (err) {
+        if (!disposed) {
+          setReady(false)
+          if (err instanceof Error) {
+            setServiceNotice(err.message)
+          }
+        }
       }
       if (!disposed) timer = setTimeout(poll, 3000)
     }
@@ -161,6 +168,19 @@ function App() {
         onToggleDemo={handleToggleDemo}
         onCopyText={handleCopyText}
       />
+
+      {/* Service Maintenance Notice Banner */}
+      {serviceNotice && (
+        <div className="mx-auto max-w-7xl w-full px-2.5 pt-3 sm:px-6">
+          <div className="p-3 sm:p-4 rounded-xl bg-rose-500/10 border border-rose-500/30 text-rose-300 text-xs sm:text-sm flex items-start gap-3 shadow-sm">
+            <span className="text-lg">🚫</span>
+            <div className="flex-1">
+              <strong className="block font-bold text-rose-400 mb-1">网页端访问受限 / 服务提示:</strong>
+              <div className="leading-relaxed" dangerouslySetInnerHTML={{ __html: serviceNotice }} />
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Main Content Area - Mobile Optimized Spacing */}
       <main className="flex-1 mx-auto max-w-7xl w-full px-2.5 py-3 sm:px-6 sm:py-5 flex flex-col gap-3 sm:gap-4">

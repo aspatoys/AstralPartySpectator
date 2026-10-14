@@ -55,7 +55,7 @@ try
     app = builder.Build();
     app.UseTrustedProxyHeaders([IPAddress.Loopback]);
     app.UseMiddleware<ApiRequestMiddleware>();
-    app.UseSpectatorStaticSites(security, adminRoot.FullName);
+    app.UseSpectatorStaticSites(security, endpointPolicies, adminRoot.FullName);
     app.UseRouting();
     app.UseAuthentication();
     app.UseAuthorization();
@@ -131,6 +131,29 @@ try
     await Status(HttpMethod.Post, adminUrl + "/auth/import", 401);
     await Status(HttpMethod.Post, adminUrl + "/auth/import", 503, firstCookie);
     await SaveRule("/api/endpoint-policies", new { path = "/auth/import", method = "POST", enabled = true, statusCode = 503, message = "维护" }, firstCookie);
+
+    await SaveRule("/api/endpoint-policies", new { path = "/", method = "GET", enabled = false, statusCode = 503, message = "<h3>系统维护</h3><p>网页访问已暂停</p>" }, firstCookie);
+    using (var webResp = await client.GetAsync(publicUrl + "/"))
+    {
+        Assert((int)webResp.StatusCode == 503, "web access disabled status");
+        Assert(webResp.Content.Headers.ContentType?.MediaType == "text/html", "web access returns text/html");
+        string html = await webResp.Content.ReadAsStringAsync();
+        Assert(html.Contains("<h3>系统维护</h3>") && html.Contains("<p>网页访问已暂停</p>"), "web access renders rejection html");
+    }
+    using (var indexResp = await client.GetAsync(publicUrl + "/index.html"))
+    {
+        Assert((int)indexResp.StatusCode == 503, "web access index.html disabled");
+        string html = await indexResp.Content.ReadAsStringAsync();
+        Assert(html.Contains("网页访问已关闭"), "web access index.html renders rejection html");
+    }
+    using (var uiReq = new HttpRequestMessage(HttpMethod.Get, publicUrl + "/ui/config"))
+    {
+        uiReq.Headers.Add("X-Spectator-UI", "1");
+        using var uiConfigResp = await client.SendAsync(uiReq);
+        Assert((int)uiConfigResp.StatusCode == 503, "ui config blocked when web disabled");
+    }
+    await SaveRule("/api/endpoint-policies", new { path = "/", method = "GET", enabled = true, statusCode = 503, message = "恢复" }, firstCookie);
+    Assert(await client.GetStringAsync(publicUrl + "/") == "PUBLIC_PAGE", "public site restored");
     await SaveRule("/api/client-policies/remove", new { client = "AstralParty.Toys", version = "1.0.7" }, firstCookie);
     Assert(firstCookie != secondCookie, "independent login tickets");
     await Status(HttpMethod.Get, adminUrl + "/api/stats", 200, firstCookie);

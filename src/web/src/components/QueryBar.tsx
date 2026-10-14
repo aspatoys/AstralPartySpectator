@@ -201,7 +201,7 @@ export function QueryBar({
           <span>⚠️</span>
           <div className="flex-1">
             <strong>查询失败: </strong>
-            <span>{error}</span>
+            <span dangerouslySetInnerHTML={{ __html: error }} />
           </div>
         </div>
       )}

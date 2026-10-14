@@ -104,7 +104,7 @@ docker compose up -d
 
 版本策略支持禁用/恢复、每 IP 每分钟 1–600 次的附加限流，以及升级提示、推荐版本和 HTTPS 下载链接。策略对显式 IP 白名单同样生效，不能绕过原有限流。UA 是客户端自报信息，不能防止恶意伪装。成功响应保留原有 JSON，通过 `X-Spectator-Upgrade-Message`（URL 编码 UTF-8）、`X-Spectator-Latest-Version`、`X-Spectator-Upgrade-Url`（URL 编码）传递提示，需 Mod 适配后显示；禁用/版本限流返回 403/429，JSON 包含升级字段。
 
-“接口开关”可分别控制 `GET /query`、`POST /query`、`GET /health`、`GET /status`、`POST /auth/import`，关闭响应可设置 400–599 状态码和 1–500 字消息。通用安全和版本检查仍优先执行，受保护接口仍先验证身份。登录和策略管理接口不可关闭，避免锁死后台。策略保存为统计目录下的 `client-policies.json` 和 `endpoint-policies.json`，重启保留，保存失败不会应用未持久化的新规则。
+“接口与网页访问开关”可分别控制公开网页访问 `GET /` 以及 `GET /query`、`POST /query`、`GET /health`、`GET /status`、`POST /auth/import`。关闭公开网页访问（`GET /`）后，浏览器访问网页将返回指定的 400–599 状态码并直接渲染 HTML 拒绝信息（支持 HTML 标签与样式），且不影响游戏 Mod 的接口查询；API 接口关闭后返回 JSON 消息。关闭响应可设置 400–599 状态码和 1–4000 字消息。通用安全和版本检查仍优先执行，受保护接口仍先验证身份。登录和策略管理接口不可关闭，避免锁死后台。策略保存为统计目录下的 `client-policies.json` 和 `endpoint-policies.json`，重启保留，保存失败不会应用未持久化的新规则。
 
 请求日志页支持自动刷新当前筛选与页码，沿用顶部刷新间隔并可独立暂停。请求详情默认固定在选中记录，可勾选“跟随此 IP 对同一接口的最新请求”自动更新内容；关闭顶部全局刷新也会暂停跟随。
 

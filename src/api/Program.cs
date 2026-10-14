@@ -71,7 +71,8 @@ var security = new SecurityManager(port, adminPort, rateLimitEnabled, rateLimitP
 builder.Services.AddSingleton(security);
 var policyDirectory = Path.GetDirectoryName(Path.GetFullPath(securityRulesPath))!;
 builder.Services.AddSingleton(new ClientVersionPolicyService(Path.Combine(policyDirectory, "client-policies.json")));
-builder.Services.AddSingleton(new EndpointPolicyService(Path.Combine(policyDirectory, "endpoint-policies.json")));
+var endpointPolicies = new EndpointPolicyService(Path.Combine(policyDirectory, "endpoint-policies.json"));
+builder.Services.AddSingleton(endpointPolicies);
 builder.Services.AddSingleton(new AccessSettings(
     Environment.GetEnvironmentVariable("SPECTATOR_ALLOWED_HOSTS") ?? "*", adminPassword, port, adminPort));
 builder.Services.AddSingleton<Action<string>>(Log);
@@ -88,7 +89,7 @@ var app = builder.Build();
 app.Lifetime.ApplicationStopped.Register(stats.Dispose);
 app.UseTrustedProxyHeaders(trustedProxies);
 app.UseMiddleware<ApiRequestMiddleware>();
-app.UseSpectatorStaticSites(security, adminWebPath);
+app.UseSpectatorStaticSites(security, endpointPolicies, adminWebPath);
 app.UseRouting();
 app.UseAuthentication();
 app.UseAuthorization();

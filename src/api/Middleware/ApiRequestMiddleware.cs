@@ -105,7 +105,8 @@ public sealed class ApiRequestMiddleware
 
             if (!isAdminPort)
             {
-                bool uiFile = route.Length == 0 || ctx.Request.Path.StartsWithSegments("/assets") ||
+                bool uiFile = route.Length == 0 || route.Equals("/index.html", StringComparison.OrdinalIgnoreCase) ||
+                              ctx.Request.Path.StartsWithSegments("/assets") ||
                               route.Equals("/favicon.svg", StringComparison.OrdinalIgnoreCase) || route.Equals("/favicon.ico", StringComparison.OrdinalIgnoreCase);
                 if (uiConfig && (ctx.Request.Headers["X-Spectator-UI"] != "1" || ctx.Request.Headers["Sec-Fetch-Site"] == "cross-site"))
                 { ctx.Response.StatusCode = 403; return; }

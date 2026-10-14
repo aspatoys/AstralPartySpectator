@@ -61,6 +61,13 @@ try
     endpoints.Save(new("/query", "GET", true));
     Check(endpoints.FindDisabled("/query", "GET") == null, "endpoint restored");
 
+    endpoints.Save(new("/", "GET", false, 503, "<h1>维护中</h1><p>请稍后访问</p>"));
+    Check(endpoints.FindDisabled("/", "GET")?.StatusCode == 503, "web access disabled root");
+    Check(endpoints.FindDisabled("/index.html", "GET")?.StatusCode == 503, "web access disabled index.html");
+    Check(new EndpointPolicyService(endpointFile).FindDisabled("/", "GET")?.Message.Contains("<h1>维护中</h1>") == true, "web access html persistence");
+    endpoints.Save(new("/", "GET", true));
+    Check(endpoints.FindDisabled("/", "GET") == null, "web access restored");
+
     foreach (bool persistent in new[] { false, true })
     {
         using var stats = new StatsCollector(persistent ? Path.Combine(directory.FullName, "stats.json") : null);

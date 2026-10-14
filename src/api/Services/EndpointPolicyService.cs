@@ -8,23 +8,47 @@ public sealed class EndpointPolicyService
     readonly string? filePath;
     Dictionary<(string Path, string Method), EndpointPolicy> rules;
     static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
+    public static string NormalizePath(string? path)
+    {
+        string p = (path ?? "").Trim().ToLowerInvariant();
+        if (p == "" || p == "/" || p == "/index.html") return "/";
+        return p.TrimEnd('/');
+    }
     public EndpointPolicyService(string? filePath)
     {
         this.filePath = filePath;
-        rules = new[] { new EndpointPolicy("/query", "GET"), new EndpointPolicy("/query", "POST"), new EndpointPolicy("/health", "GET"), new EndpointPolicy("/status", "GET"), new EndpointPolicy("/auth/import", "POST") }.ToDictionary(r => (r.Path, r.Method));
+        rules = new[]
+        {
+            new EndpointPolicy("/", "GET", true, 503, "<h3>网页端维护中</h3><p>公开观战网页端暂时关闭，请稍后访问或使用 Mod 客户端。</p>"),
+            new EndpointPolicy("/query", "GET"),
+            new EndpointPolicy("/query", "POST"),
+            new EndpointPolicy("/health", "GET"),
+            new EndpointPolicy("/status", "GET"),
+            new EndpointPolicy("/auth/import", "POST")
+        }.ToDictionary(r => (NormalizePath(r.Path), r.Method.ToUpperInvariant()));
         if (filePath != null && File.Exists(filePath))
             foreach (var rule in JsonSerializer.Deserialize<EndpointPolicy[]>(File.ReadAllText(filePath), Json) ?? [])
-            { var valid = Validate(rule); rules[(valid.Path, valid.Method)] = valid; }
+            {
+                var normPath = NormalizePath(rule.Path);
+                var normMethod = (rule.Method ?? "").ToUpperInvariant();
+                if (rules.ContainsKey((normPath, normMethod)))
+                {
+                    var valid = Validate(rule);
+                    rules[(valid.Path, valid.Method)] = valid;
+                }
+            }
     }
     public IReadOnlyList<EndpointPolicy> GetAll() { lock (gate) return rules.Values.ToArray(); }
     EndpointPolicy Validate(EndpointPolicy value)
     {
-        string path = (value.Path ?? "").TrimEnd('/').ToLowerInvariant(), method = (value.Method ?? "").ToUpperInvariant();
+        string path = NormalizePath(value.Path), method = (value.Method ?? "").ToUpperInvariant();
         if (!rules.ContainsKey((path, method))) throw new ArgumentException("此接口不可配置开关。");
         // Only error statuses: 204/304 cannot carry a message and redirects need a Location contract.
         if (value.StatusCode is < 400 or > 599) throw new ArgumentException("关闭响应状态码必须为 400..599。");
         string message = (value.Message ?? "").Trim();
-        if (message.Length is < 1 or > 500 || message.Any(char.IsControl)) throw new ArgumentException("消息必须为 1..500 字且不含控制字符。");
+        if (message.Length is < 1 or > 4000) throw new ArgumentException("消息必须为 1..4000 字。");
+        if (message.Any(c => c is not '\r' and not '\n' and not '\t' && char.IsControl(c)))
+            throw new ArgumentException("消息不能包含非法控制字符。");
         return value with { Path = path, Method = method, Message = message };
     }
     public void Save(EndpointPolicy value)
@@ -44,6 +68,6 @@ public sealed class EndpointPolicyService
     }
     public EndpointPolicy? FindDisabled(string path, string method)
     {
-        lock (gate) return rules.TryGetValue((path.TrimEnd('/').ToLowerInvariant(), method.ToUpperInvariant()), out var rule) && !rule.Enabled ? rule : null;
+        lock (gate) return rules.TryGetValue((NormalizePath(path), (method ?? "").ToUpperInvariant()), out var rule) && !rule.Enabled ? rule : null;
     }
 }

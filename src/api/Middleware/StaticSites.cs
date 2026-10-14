@@ -6,7 +6,7 @@ namespace StandaloneSpectator;
 
 public static class StaticSites
 {
-    public static void UseSpectatorStaticSites(this WebApplication app, SecurityManager security, string adminRoot)
+    public static void UseSpectatorStaticSites(this WebApplication app, SecurityManager security, EndpointPolicyService endpointPolicies, string adminRoot)
     {
         var contentTypes = new FileExtensionContentTypeProvider();
         contentTypes.Mappings[".html"] = "text/html; charset=utf-8";
@@ -27,6 +27,23 @@ public static class StaticSites
         }
         app.UseWhen(ctx => !security.IsAdminPort(ctx), branch =>
         {
+            branch.Use(async (context, next) =>
+            {
+                var path = context.Request.Path.Value ?? "";
+                if (HttpMethods.IsGet(context.Request.Method) || HttpMethods.IsHead(context.Request.Method))
+                {
+                    if (path == "" || path == "/" || path.Equals("/index.html", StringComparison.OrdinalIgnoreCase))
+                    {
+                        var policy = endpointPolicies.FindDisabled("/", "GET");
+                        if (policy != null)
+                        {
+                            await EndpointPolicyResponse.WriteAsync(context, policy);
+                            return;
+                        }
+                    }
+                }
+                await next();
+            });
             branch.UseDefaultFiles();
             branch.UseStaticFiles(Options(app.Environment.WebRootFileProvider));
         });

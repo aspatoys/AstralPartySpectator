@@ -326,10 +326,10 @@ React 后台从 `/api/stats` 读取累计统计，从 `/api/requests` 分页查�
 接口开关示例：
 
 ```json
-{ "path": "/query", "method": "GET", "enabled": false, "statusCode": 503, "message": "查询服务维护中，请稍后重试。" }
+{ "path": "/", "method": "GET", "enabled": false, "statusCode": 503, "message": "<h3>网站维护中</h3><p>公开观战网页端暂时关闭，请稍后访问或使用 Mod 客户端。</p>" }
 ```
 
-可控制 `GET/POST /query`、`GET /health`、`GET /status`、`POST /auth/import`。关闭后返回指定的 400–599 状态码及 `{ "error":"endpoint_disabled", "message":"..." }`，消息 1–500 字；开启后恢复原行为。通用安全与版本策略先执行，授权要求不受开关影响。登录和管理策略接口不能关闭。关闭 `/health` 会影响外部健康检查。两个策略文件与统计文件同目录，保存后立即生效并跨重启保留；请求体校验失败返回 400，持久化失败返回错误且不应用新规则。
+可控制公开网页访问 `GET /` 以及 `GET/POST /query`、`GET /health`、`GET /status`、`POST /auth/import`。关闭公开网页访问（`GET /`）后，通过浏览器访问网页将返回指定的 400–599 状态码，并以 `text/html` 直接渲染 HTML 拒绝信息（支持任意 HTML 标签与样式），同时阻断网页端引导凭据获取（`/ui/config`），但不影响游戏 Mod 客户端直接调用 `/query`；关闭 API 接口后返回 `{ "error":"endpoint_disabled", "message":"..." }`。消息限制为 1–4000 字且支持换行与 HTML，开启后恢复原行为。通用安全与版本策略先执行，授权要求不受开关影响。登录和管理策略接口不能关闭。关闭 `/health` 会影响外部健康检查。两个策略文件与统计文件同目录，保存后立即生效并跨重启保留；请求体校验失败返回 400，持久化失败返回错误且不应用新规则。
 
 ## 错误响应
 
