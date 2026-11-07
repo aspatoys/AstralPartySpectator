@@ -181,6 +181,6 @@ public sealed class SpectatorClient : IAsyncDisposable
     public async ValueTask DisposeAsync()
     {
         if(Interlocked.Exchange(ref disposed,1)!=0)return;
-        lifetime.Cancel();if(tcp!=null)await tcp.DisposeAsync();await heartbeat;protocol.Dispose();lifetime.Dispose();operations.Dispose();
+        lifetime.Cancel();if(tcp!=null)await tcp.DisposeAsync();await heartbeat;lifetime.Dispose();operations.Dispose();
     }
 }

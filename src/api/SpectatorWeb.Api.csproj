@@ -6,6 +6,8 @@
     <AssemblyName>SpectatorWeb.Api</AssemblyName>
     <RootNamespace>SpectatorWeb.Api</RootNamespace>
     <DefaultItemExcludes>$(DefaultItemExcludes);**\node_modules\**;**\dist\**</DefaultItemExcludes>
+    <!-- One serialized query at a time: a workstation GC keeps the container footprint small. -->
+    <ServerGarbageCollection>false</ServerGarbageCollection>
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="Microsoft.Data.Sqlite" Version="8.0.11" />

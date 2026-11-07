@@ -79,14 +79,18 @@ builder.Services.AddSingleton<Action<string>>(Log);
 builder.Services.AddSingleton(stats);
 var authSession = new AuthSession(credentialStore, handoffDirectory);
 builder.Services.AddSingleton(authSession);
-builder.Services.AddSingleton(new QueryService(protocolDirectory,
-    dataPath == null ? null : new SpectatorCatalog(protocolDirectory, dataPath), authSession, Log));
+// The extracted schema is expensive to load and JIT; keep one instance for the process lifetime.
+var protocolSchema = new ProtocolSchema(protocolDirectory);
+builder.Services.AddSingleton(protocolSchema);
+builder.Services.AddSingleton(new QueryService(protocolSchema,
+    dataPath == null ? null : new SpectatorCatalog(protocolSchema.Get(), dataPath), authSession, Log));
 builder.Services.AddHostedService<StatsFlushService>();
 builder.Services.AddAdminAuthentication();
 builder.Services.AddControllers();
 
 var app = builder.Build();
 app.Lifetime.ApplicationStopped.Register(stats.Dispose);
+app.Lifetime.ApplicationStopped.Register(protocolSchema.Dispose);
 app.UseTrustedProxyHeaders(trustedProxies);
 app.UseMiddleware<ApiRequestMiddleware>();
 app.UseSpectatorStaticSites(security, endpointPolicies, adminWebPath);

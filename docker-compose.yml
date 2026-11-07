@@ -37,6 +37,9 @@ services:
       - ${SPECTATOR_HANDOFF_DIR:-./runtime/handoff}:/data/handoff
       - spectator-credentials:/data/credentials
       - spectator-stats:/data/stats
+    # Keep the service from starving the other containers on a small host.
+    mem_limit: 512m
+    memswap_limit: 512m
     restart: unless-stopped
 
 volumes:

@@ -6,7 +6,7 @@ namespace StandaloneSpectator;
 /// <summary>One official session at a time, with two bounded waiters and one admission per second.</summary>
 public sealed class QueryService : IDisposable
 {
-    readonly string protocolDirectory;
+    readonly ProtocolSchema schema;
     readonly SpectatorCatalog? catalog;
     readonly AuthSession auth;
     readonly Action<string> log;
@@ -15,9 +15,9 @@ public sealed class QueryService : IDisposable
     readonly object rateGate = new();
     long nextQueryAt;
 
-    public QueryService(string protocolDirectory, SpectatorCatalog? catalog, AuthSession auth, Action<string> log)
+    public QueryService(ProtocolSchema schema, SpectatorCatalog? catalog, AuthSession auth, Action<string> log)
     {
-        this.protocolDirectory = protocolDirectory;
+        this.schema = schema;
         this.catalog = catalog;
         this.auth = auth;
         this.log = log;
@@ -49,7 +49,8 @@ public sealed class QueryService : IDisposable
                 try
                 {
                     var credentials = auth.LoadedAuth ?? throw new InvalidOperationException("Authentication file is not loaded.");
-                    await using var oneShot = new SpectatorClient(new ProtocolMessages(protocolDirectory), credentials, log);
+                    // The schema is process-wide; the one-shot client must not unload it on dispose.
+                    await using var oneShot = new SpectatorClient(schema.Get(), credentials, log);
                     var snapshot = await oneShot.QueryOnce(code, queryToken);
                     return catalog == null ? snapshot : catalog.Enrich(snapshot);
                 }

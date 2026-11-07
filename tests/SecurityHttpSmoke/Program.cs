@@ -25,7 +25,8 @@ try
     using var stats = new StatsCollector();
     var security = new SecurityManager(publicPort, adminPort);
     var auth = new AuthSession(null, handoffRoot.FullName);
-    using var queries = new QueryService(directory.FullName, null, auth, _ => { });
+    using var schema = new ProtocolSchema(directory.FullName);
+    using var queries = new QueryService(schema, null, auth, _ => { });
     var builder = WebApplication.CreateBuilder(new WebApplicationOptions
     {
         Args = [], WebRootPath = publicRoot.FullName, ContentRootPath = directory.FullName,

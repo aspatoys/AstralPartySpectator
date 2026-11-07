@@ -9,9 +9,8 @@ public sealed class SpectatorCatalog
 {
     readonly Dictionary<int,(string Name,string Description,int Cost)> cards=new();
     readonly Dictionary<int,string> heroes=new();
-    public SpectatorCatalog(string protocolPath,string dataPath)
+    public SpectatorCatalog(ProtocolMessages p,string dataPath)
     {
-        using var p=new ProtocolMessages(protocolPath);
         Dictionary<int,string> Local(string file,string type)
         {
             var result=new Dictionary<int,string>();var message=p.Parse(type,File.ReadAllBytes(Path.Combine(dataPath,file)));
