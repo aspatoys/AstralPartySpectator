@@ -19,7 +19,8 @@ public sealed class ServiceController : ControllerBase
     [HttpGet("/status")]
     public IActionResult Status() => new JsonResult(new
     {
-        status = auth.LoadedAuth == null ? "authentication_required" : "ready_for_query",
-        authenticated = auth.LoadedAuth != null, connected = false, oneShot = true
+        status = auth.Pool.AvailableCount == 0 ? "authentication_required" : "ready_for_query",
+        authenticated = auth.LoadedAuth != null, connected = false, oneShot = true,
+        accounts = new { total = auth.Pool.Count, available = auth.Pool.AvailableCount }
     });
 }

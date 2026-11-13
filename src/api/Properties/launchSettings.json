@@ -1,0 +1,12 @@
+{
+  "profiles": {
+    "SpectatorWeb.Api": {
+      "commandName": "Project",
+      "launchBrowser": true,
+      "environmentVariables": {
+        "ASPNETCORE_ENVIRONMENT": "Development"
+      },
+      "applicationUrl": "https://localhost:15083;http://localhost:15084"
+    }
+  }
+}

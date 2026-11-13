@@ -6,6 +6,7 @@ string? protocolDirectory = Environment.GetEnvironmentVariable("SPECTATOR_PROTOC
     handoffDirectory = Environment.GetEnvironmentVariable("SPECTATOR_HANDOFF_DIR"),
     cachePath = Environment.GetEnvironmentVariable("SPECTATOR_CACHE_PATH"),
     keyPath = Environment.GetEnvironmentVariable("SPECTATOR_CREDENTIAL_KEY_FILE"),
+    accountsDir = Environment.GetEnvironmentVariable("SPECTATOR_ACCOUNTS_DIR"),
     webPath = Environment.GetEnvironmentVariable("SPECTATOR_WEB_ROOT"),
     adminWebPath = Environment.GetEnvironmentVariable("SPECTATOR_ADMIN_WEB_ROOT"),
     dataPath = Environment.GetEnvironmentVariable("SPECTATOR_DATA_DIR");
@@ -25,13 +26,14 @@ for (int i = 0; i < args.Length; i++)
     else if (args[i] == "--handoff" && i + 1 < args.Length) handoffDirectory = Path.GetFullPath(args[++i]);
     else if (args[i] == "--credential-cache" && i + 1 < args.Length) cachePath = Path.GetFullPath(args[++i]);
     else if (args[i] == "--credential-key-file" && i + 1 < args.Length) keyPath = Path.GetFullPath(args[++i]);
+    else if (args[i] == "--accounts-dir" && i + 1 < args.Length) accountsDir = Path.GetFullPath(args[++i]);
     else if (args[i] == "--web-root" && i + 1 < args.Length) webPath = Path.GetFullPath(args[++i]);
     else if (args[i] == "--admin-web-root" && i + 1 < args.Length) adminWebPath = Path.GetFullPath(args[++i]);
     else if (args[i] == "--data" && i + 1 < args.Length) dataPath = Path.GetFullPath(args[++i]);
     else if (args[i] == "--listen" && i + 1 < args.Length) listen = args[++i];
     else if (args[i] == "--port" && i + 1 < args.Length && int.TryParse(args[++i], out var p) && p > 0 && p <= 65535) port = p;
     else if (args[i] == "--admin-port" && i + 1 < args.Length && int.TryParse(args[++i], out var ap) && ap > 0 && ap <= 65535) adminPort = ap;
-    else throw new ArgumentException("Usage: --protocol <dir> --handoff <dir> [--web-root <dir>] [--admin-web-root <dir>] [--data <dir>] [--credential-cache <file>] [--listen <host>] [--port <port>] [--admin-port <adminPort>]");
+    else throw new ArgumentException("Usage: --protocol <dir> --handoff <dir> [--web-root <dir>] [--admin-web-root <dir>] [--data <dir>] [--credential-cache <file>] [--credential-key-file <file>] [--accounts-dir <dir>] [--listen <host>] [--port <port>] [--admin-port <adminPort>]");
 }
 if (protocolDirectory == null || handoffDirectory == null)
     throw new ArgumentException("Set SPECTATOR_PROTOCOL_DIR/SPECTATOR_HANDOFF_DIR or pass --protocol/--handoff.");
@@ -56,7 +58,7 @@ builder.WebHost.ConfigureKestrel(k =>
     var ip = IPAddress.Parse(listen);
     k.Listen(ip, port);
     k.Listen(ip, adminPort);
-    k.Limits.MaxRequestBodySize = 65536;
+    k.Limits.MaxRequestBodySize = 524288;
 });
 var credentialStore = cachePath == null ? null : new CredentialStore(cachePath, keyPath);
 var stats = new StatsCollector(statsFile, Log);
@@ -77,8 +79,9 @@ builder.Services.AddSingleton(new AccessSettings(
     Environment.GetEnvironmentVariable("SPECTATOR_ALLOWED_HOSTS") ?? "*", adminPassword, port, adminPort));
 builder.Services.AddSingleton<Action<string>>(Log);
 builder.Services.AddSingleton(stats);
-var authSession = new AuthSession(credentialStore, handoffDirectory);
+var authSession = new AuthSession(credentialStore, handoffDirectory, accountsDir, Log);
 builder.Services.AddSingleton(authSession);
+builder.Services.AddSingleton(authSession.Pool);
 // The extracted schema is expensive to load and JIT; keep one instance for the process lifetime.
 var protocolSchema = new ProtocolSchema(protocolDirectory);
 builder.Services.AddSingleton(protocolSchema);
@@ -91,6 +94,7 @@ builder.Services.AddControllers();
 var app = builder.Build();
 app.Lifetime.ApplicationStopped.Register(stats.Dispose);
 app.Lifetime.ApplicationStopped.Register(protocolSchema.Dispose);
+app.Lifetime.ApplicationStopped.Register(authSession.Dispose);
 app.UseTrustedProxyHeaders(trustedProxies);
 app.UseMiddleware<ApiRequestMiddleware>();
 app.UseSpectatorStaticSites(security, endpointPolicies, adminWebPath);

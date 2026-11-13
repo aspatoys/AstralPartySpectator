@@ -107,6 +107,8 @@ export function EndpointPoliciesTab({ onUnauthorized }: { onUnauthorized: () => 
                 ? '公开观战台前端网页 (HTML 渲染)'
                 : rule.path.startsWith('/query')
                 ? '观战数据查询接口'
+                : rule.path.startsWith('/player')
+                ? '玩家 UID 公开资料查询接口'
                 : rule.path.startsWith('/health')
                 ? '服务存活健康检查'
                 : rule.path.startsWith('/status')

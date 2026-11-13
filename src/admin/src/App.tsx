@@ -18,6 +18,7 @@ import { RequestInspectorModal } from './components/RequestInspectorModal'
 import { QuickBlockModal } from './components/QuickBlockModal'
 import { ClientActivityTab } from './components/ClientActivityTab'
 import { EndpointPoliciesTab } from './components/EndpointPoliciesTab'
+import { AccountsTab } from './components/AccountsTab'
 
 export function App() {
   const [snapshot, setSnapshot] = useState<Snapshot | null>(null)
@@ -389,12 +390,14 @@ export function App() {
           <Icon name="shield" size={16} /> 安全风控与 WAF 防护
           {totalSecurityBlocks > 0 && <span className="tab-pill-badge">{totalSecurityBlocks}</span>}
         </button>
+        <button className={`tab-btn ${activeTab === 'accounts' ? 'active' : ''}`} onClick={() => setActiveTab('accounts')}>官方账号池</button>
         <button className={`tab-btn ${activeTab === 'clients' ? 'active' : ''}`} onClick={() => setActiveTab('clients')}>客户端与查询活动</button>
         <button className={`tab-btn ${activeTab === 'endpoints' ? 'active' : ''}`} onClick={() => setActiveTab('endpoints')}>接口开关</button>
       </nav>
 
       {/* Main Tab Views */}
       <main className="tab-content">
+        {activeTab === 'accounts' && <AccountsTab onUnauthorized={handleUnauthorized} />}
         {activeTab === 'clients' && <ClientActivityTab refreshInterval={refreshInterval} onUnauthorized={handleUnauthorized} />}
         {activeTab === 'endpoints' && <EndpointPoliciesTab onUnauthorized={handleUnauthorized} />}
         {activeTab === 'overview' && (

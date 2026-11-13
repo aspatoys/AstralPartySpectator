@@ -30,6 +30,17 @@ public sealed class ApiRequestMiddleware
             ctx.Response.Headers.CacheControl = "no-store";
             ctx.Response.Headers["X-Frame-Options"] = "DENY";
             ctx.Response.Headers["X-Content-Type-Options"] = "nosniff";
+            // Legacy admin endpoints are kept for one version; hint clients to migrate to /api/admin/*.
+            if (ctx.Request.Path.StartsWithSegments("/api") && !ctx.Request.Path.StartsWithSegments("/api/admin"))
+            {
+                ctx.Response.Headers["Deprecation"] = "true";
+                ctx.Response.Headers["Sunset"] = "Use /api/admin/* (overview/accounts/access-policy)";
+            }
+            if (ctx.Request.Path.StartsWithSegments("/auth/import"))
+            {
+                ctx.Response.Headers["Deprecation"] = "true";
+                ctx.Response.Headers["Sunset"] = "Use /api/admin/accounts/{id}/credentials";
+            }
             if (!access.AllowedHosts.Contains("*") && !access.AllowedHosts.Contains("0.0.0.0") &&
                 !access.AllowedHosts.Contains(ctx.Request.Host.Host))
             { ctx.Response.StatusCode = 403; return; }
@@ -38,7 +49,8 @@ public sealed class ApiRequestMiddleware
             if (route.Contains('\\') || route.Contains(':'))
             { ctx.Response.StatusCode = 400; return; }
             bool isAdminPort = security.IsAdminPort(ctx);
-            bool publicQuery = route.Equals("/query", StringComparison.OrdinalIgnoreCase);
+            bool publicQuery = route.Equals("/query", StringComparison.OrdinalIgnoreCase) ||
+                              route.Equals("/player", StringComparison.OrdinalIgnoreCase);
             bool uiConfig = route.Equals("/ui/config", StringComparison.OrdinalIgnoreCase);
             bool status = route.Equals("/status", StringComparison.OrdinalIgnoreCase);
             bool management = ctx.Request.Path.StartsWithSegments("/api") ||
@@ -157,20 +169,54 @@ public sealed class ApiRequestMiddleware
         {
             log($"request failed path={ctx.Request.Path} type={e.GetType().Name} officialError={(e as OfficialRpcException)?.Code.ToString() ?? "none"}");
             var code = e is BadHttpRequestException bad ? bad.StatusCode :
-                e is ArgumentException or JsonException or FormatException ? 400 : e is TimeoutException ? 504 : e is InvalidOperationException ? 409 : 503;
+                e is ArgumentException or JsonException or FormatException ? 400 : e is TimeoutException ? 504 :
+                e is UnsupportedResourceVersionException or AccountUnavailableException ? 409 : e is InvalidOperationException ? 409 : 503;
             if (!ctx.Response.HasStarted)
             {
                 short? serverError = e is OfficialRpcException rpc ? rpc.Code : null;
+                if (e is AccountUnavailableException unavailable && unavailable.RetryAfter is { } retry)
+                {
+                    int seconds = (int)Math.Max(1, Math.Min(300, Math.Ceiling(retry.TotalSeconds)));
+                    ctx.Response.Headers.RetryAfter = seconds.ToString();
+                }
                 ctx.Response.StatusCode = code;
                 await ctx.Response.WriteAsJsonAsync(new
                 {
-                    error = e is TimeoutException ? "operation_timeout" : "operation_failed",
+                    error = ErrorCode(e),
+                    message = ErrorMessage(e, serverError),
                     category = e.GetType().Name, serverError, serverMessage = ServerErrorMessages.ServerErrorMessage(serverError)
                 });
             }
         }
         finally { stats.Record(ctx, ctx.Response.StatusCode, requestContent); }
     }
+
+    static string ErrorCode(Exception e) => e switch
+    {
+        UnsupportedResourceVersionException => "resource_version_unsupported",
+        AccountUnavailableException unavailable => unavailable.Reason,
+        QueryBusyException => "query_busy",
+        TimeoutException => "operation_timeout",
+        OfficialRpcException => "server_rejected",
+        _ => "operation_failed"
+    };
+
+    static string ErrorMessage(Exception e, short? serverError) => e switch
+    {
+        UnsupportedResourceVersionException version =>
+            $"服务端资源版本已更新（{version.ServerVersion1}.{version.ServerVersion2}），请重新导出账号凭据。",
+        AccountUnavailableException unavailable => unavailable.Reason switch
+        {
+            "no_credentials" => "尚未配置可用的账号凭据。",
+            "accounts_disabled" => "所有账号均已停用。",
+            "accounts_cooling_down" => "所有账号暂时冷却中，请稍后重试。",
+            "accounts_busy" => "所有账号正在处理其它查询，请稍后重试。",
+            _ => "暂时没有可用账号，请稍后重试。"
+        },
+        TimeoutException => "查询超时，请稍后重试。",
+        QueryBusyException => "查询并发已满，请稍后重试。",
+        _ => ServerErrorMessages.ServerErrorMessage(serverError) ?? "查询失败，请稍后重试。"
+    };
 
     static bool HasSameOrigin(HttpRequest request)
     {

@@ -29,6 +29,7 @@ function isTrustedClient(ua: string): boolean {
 function getPathDescription(path: string): string {
   if (!path) return '未知路径'
   if (path.startsWith('/query')) return '观战手牌数据查询 (核心业务)'
+  if (path.startsWith('/player')) return '玩家 UID 公开资料查询'
   if (path.startsWith('/health')) return '容器/进程存活心跳健康检查'
   if (path.startsWith('/ui/config')) return '观战网页前端凭据配置'
   if (path.startsWith('/status')) return '后台服务运行状态检查'

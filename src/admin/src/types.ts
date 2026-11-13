@@ -107,7 +107,36 @@ export type WhitelistItem = {
 
 export type SortKey = keyof Entry
 export type Source = 'all' | 'lan' | 'external'
-export type Tab = 'overview' | 'requests' | 'security' | 'clients' | 'endpoints'
+export type Tab = 'overview' | 'accounts' | 'requests' | 'security' | 'clients' | 'endpoints'
+
+export type AccountStatus = {
+  id: string
+  label: string
+  enabled: boolean
+  hasCredentials: boolean
+  host: string | null
+  port: number | null
+  clientVersion: string | null
+  capturedUtc: string | null
+  createdUtc: string
+  lastTestUtc: string | null
+  lastSuccessUtc: string | null
+  lastFailureUtc: string | null
+  cooldownUntilUtc: string | null
+  lastError: string | null
+  successCount: number
+  failureCount: number
+  kickCount: number
+  consecutiveFailures: number
+  inFlight: number
+  isAvailable: boolean
+  acceptedVersion1: number
+  acceptedVersion2: number
+  serverVersion1: number
+  serverVersion2: number
+}
+export type AccountListResponse = { accounts: AccountStatus[]; total: number; available: number }
+export type OverviewResponse = { stats: Snapshot; security: SecuritySnapshot; pool: { totalAccounts: number; availableAccounts: number; accounts: AccountStatus[] }; serverTimeUtc: string }
 export type SecuritySubTab = 'policies' | 'bans' | 'whitelist' | 'incidents'
 
 export type RequestPage = {

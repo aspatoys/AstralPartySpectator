@@ -22,6 +22,8 @@ public sealed class EndpointPolicyService
             new EndpointPolicy("/", "GET", true, 503, "<h3>网页端维护中</h3><p>公开观战网页端暂时关闭，请稍后访问或使用 Mod 客户端。</p>"),
             new EndpointPolicy("/query", "GET"),
             new EndpointPolicy("/query", "POST"),
+            new EndpointPolicy("/player", "GET"),
+            new EndpointPolicy("/player", "POST"),
             new EndpointPolicy("/health", "GET"),
             new EndpointPolicy("/status", "GET"),
             new EndpointPolicy("/auth/import", "POST")

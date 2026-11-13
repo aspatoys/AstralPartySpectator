@@ -45,6 +45,8 @@ try
     builder.Services.AddSingleton(security);
     builder.Services.AddSingleton(stats);
     builder.Services.AddSingleton(auth);
+    builder.Services.AddSingleton(auth.Pool);
+    builder.Services.AddSingleton(schema);
     builder.Services.AddSingleton(queries);
     var versionPolicies = new ClientVersionPolicyService(Path.Combine(directory.FullName, "client-policies.json"), clock);
     var endpointPolicies = new EndpointPolicyService(Path.Combine(directory.FullName, "endpoint-policies.json"));
@@ -170,6 +172,33 @@ try
     await Status(HttpMethod.Post, adminUrl + "/logout", 302, firstCookie);
     await Status(HttpMethod.Get, adminUrl + "/api/stats", 401, firstCookie); // replay old cookie
     await Status(HttpMethod.Get, adminUrl + "/api/stats", 200, secondCookie);
+
+    // Account uploads are administrator-only and never return credential contents.
+    await Status(HttpMethod.Post, publicUrl + "/api/admin/accounts/default/credentials/files", 404);
+    await Status(HttpMethod.Post, adminUrl + "/api/admin/accounts/default/credentials/files", 401);
+    var syntheticCredential = new AuthHandoff("", DateTime.UtcNow, "127.0.0.1", 1, "synthetic", "AQID", 3, 3, 0);
+    using (var upload = new HttpRequestMessage(HttpMethod.Post, adminUrl + "/api/admin/accounts/default/credentials/files"))
+    {
+        upload.Headers.Add("Cookie", secondCookie);
+        var form = new MultipartFormDataContent();
+        form.Add(new StringContent(JsonSerializer.Serialize(syntheticCredential, new JsonSerializerOptions(JsonSerializerDefaults.Web))), "credential", "account.json");
+        upload.Content = form;
+        using var response = await client.SendAsync(upload);
+        Assert(response.StatusCode == HttpStatusCode.OK, "JSON file upload");
+        Assert(!(await response.Content.ReadAsStringAsync()).Contains("connectRequestBase64"), "upload does not echo credentials");
+        Assert(auth.LoadedAuth == syntheticCredential, "JSON upload hot loads");
+    }
+    using (var upload = new HttpRequestMessage(HttpMethod.Post, adminUrl + "/api/admin/accounts/default/credentials/files"))
+    {
+        upload.Headers.Add("Cookie", secondCookie);
+        var form = new MultipartFormDataContent();
+        form.Add(new StringContent("{\"connectRequestBase64\":\"RAW_SECRET_MARKER\""), "credential", "account.json");
+        upload.Content = form;
+        using var response = await client.SendAsync(upload);
+        Assert(response.StatusCode == HttpStatusCode.BadRequest, "bad JSON upload rejected");
+        Assert(!(await response.Content.ReadAsStringAsync()).Contains("RAW_SECRET_MARKER"), "parse errors do not echo secrets");
+        Assert(auth.LoadedAuth == syntheticCredential, "failed JSON upload preserves current credentials");
+    }
 
     // A fake local mod responds only to this test's fresh handoff request; no game connection is made.
     using (var importRequest = new HttpRequestMessage(HttpMethod.Post, adminUrl + "/auth/import"))

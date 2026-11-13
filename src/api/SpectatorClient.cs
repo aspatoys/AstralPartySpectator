@@ -68,6 +68,166 @@ public sealed class SpectatorClient : IAsyncDisposable
         }
     }
 
+    /// <summary>One-shot official player lookup: login, read the public profile, then let the caller dispose the connection.</summary>
+    public async Task<object> QueryPlayerOnce(long playerId, CancellationToken cancellationToken)
+    {
+        await Login(cancellationToken).ConfigureAwait(false);
+        object search = await RequestPlayer(5185, "SearchPlayerC2S", "SearchPlayerS2C", playerId, cancellationToken).ConfigureAwait(false);
+        object? simple = null, show = null;
+        try { simple = await RequestPlayer(5263, "GetPlayerSimpleC2S", "GetPlayerSimpleS2C", playerId, cancellationToken).ConfigureAwait(false); }
+        catch (Exception e) when (e is not OperationCanceledException) { log?.Invoke($"player simple unavailable {e.GetType().Name}"); }
+        try { show = await RequestPlayer(5153, "GetShowPlayerC2S", "GetShowPlayerS2C", playerId, cancellationToken).ConfigureAwait(false); }
+        catch (Exception e) when (e is not OperationCanceledException) { log?.Invoke($"player showcase unavailable {e.GetType().Name}"); }
+        object[] matchDetails = Array.Empty<object>();
+        try { matchDetails = await MatchDetails(show, playerId, cancellationToken).ConfigureAwait(false); }
+        catch (Exception e) when (e is not OperationCanceledException) { log?.Invoke($"player match details unavailable {e.GetType().Name}"); }
+        return PlayerProfile(search, simple, show, matchDetails);
+    }
+
+    /// <summary>Per-match participant lists (4 players each) for the showcase's recent matches.</summary>
+    async Task<object[]> MatchDetails(object? show, long playerId, CancellationToken ct)
+    {
+        var showData = Prop(show, "ShowData");
+        if (showData == null) return Array.Empty<object>();
+        var details = new List<object>();
+        foreach (var record in ProtocolMessages.Enumerable(showData, "Record"))
+        {
+            int index = Int(Prop(record, "Index"));
+            for (int attempt = 0; ; attempt++)
+            {
+                try
+                {
+                    var response = await Request(5155, "GetPlayerFightRecordC2S", new() { { "PlayerId", playerId }, { "Index", index }, { "IsReplay", false } }, ct).ConfigureAwait(false);
+                    var parsed = protocol.Parse("party.protocol.GetPlayerFightRecordS2C", response.Payload.ToArray());
+                    var participants = ProtocolMessages.Enumerable(parsed, "RecordData").Select(Participant).ToArray();
+                    details.Add(new { index, participants });
+                    break;
+                }
+                catch (OfficialRpcException e) when (e.Code == 12013 && attempt < 2)
+                {
+                    await Task.Delay(500, ct).ConfigureAwait(false);
+                }
+                catch (Exception e) when (e is not OperationCanceledException)
+                {
+                    log?.Invoke($"player match detail unavailable index={index} {e.GetType().Name}");
+                    details.Add(new { index, participants = (object[]?)null });
+                    break;
+                }
+            }
+        }
+        return details.ToArray();
+    }
+
+    async Task<object> RequestPlayer(short command, string requestType, string responseType, long playerId, CancellationToken ct)
+    {
+        for (int attempt = 0; ; attempt++)
+        {
+            try
+            {
+                var response = await Request(command, requestType, new() { { "PlayerId", playerId } }, ct).ConfigureAwait(false);
+                return protocol.Parse("party.protocol." + responseType, response.Payload.ToArray());
+            }
+            catch (OfficialRpcException e) when (e.Code == 12013 && attempt < 2)
+            {
+                await Task.Delay(500, ct).ConfigureAwait(false);
+            }
+        }
+    }
+
+    static object PlayerProfile(object search, object? simple, object? show, object[] matchDetails)
+    {
+        object? info = Prop(search, "Info"), simpleInfo = Prop(simple, "PlayerInfo"), showData = Prop(show, "ShowData");
+        long roomId = Long(Prop(simpleInfo, "RoomId"));
+        object? room = roomId == 0 ? null : new
+        {
+            roomId = roomId.ToString(CultureInfo.InvariantCulture),
+            playerCount = Int(Prop(simpleInfo, "PlayerCount")),
+            state = Int(Prop(simpleInfo, "State")),
+            stateName = Prop(simpleInfo, "State")?.ToString(),
+            roomServerId = Int(Prop(simpleInfo, "RoomServerId"))
+        };
+        object? showcase = showData == null ? null : new
+        {
+            standingPainting = Int(Prop(showData, "StandingPainting")),
+            achievementIds = IntArray(showData, "AchieveId"),
+            praiseCount = Int(Prop(showData, "PraiseNum")),
+            statistics = Statistics(Prop(showData, "Statistics")),
+            recentMatches = Records(showData, "Record"),
+            replayRecords = Records(showData, "ReplayRecord"),
+            matchDetails
+        };
+        return new
+        {
+            sampledUtc = DateTime.UtcNow,
+            playerId = Long(Prop(info, "PlayerId")).ToString(CultureInfo.InvariantCulture),
+            name = Text(Prop(info, "Name")),
+            level = Int(Prop(info, "Lv")),
+            headIcon = Int(Prop(info, "HeadIcon")),
+            background = Int(Prop(info, "Background")),
+            online = Bool(Prop(info, "IsOnline")) || Bool(Prop(simpleInfo, "IsOnline")),
+            busy = Bool(Prop(info, "IsBusy")) || Bool(Prop(simpleInfo, "IsBusy")),
+            // FriendInfo.OfflineTime and FriendShowPlayerInfo.Time are both offline stamps (FriendData._Time).
+            lastOnlineUtc = Utc(Long(Prop(simpleInfo, "OfflineTime"))) ?? Utc(Long(Prop(info, "Time"))),
+            // FriendInfo.LoginTime is only present in the simple-info response; it has no offline-time equivalent.
+            lastLoginUtc = Utc(Long(Prop(simpleInfo, "LoginTime"))),
+            room,
+            showcase
+        };
+    }
+
+    static object? Statistics(object? value) => value == null ? null : new
+    {
+        fightCount = Int(Prop(value, "FightCount")),
+        winFightCount = Int(Prop(value, "WinFightCount")),
+        roleCardCount = Int(Prop(value, "RoleCardCount")),
+        favoriteHeroId = Int(Prop(value, "UseHero")),
+        adornCount = Int(Prop(value, "AdornCount")),
+        skinCount = Int(Prop(value, "SkinCount"))
+    };
+
+    static object Match(object value)
+    {
+        long time = Long(Prop(value, "Time"));
+        return new
+        {
+            time,
+            timeUtc = Utc(time),
+            rank = Int(Prop(value, "Rank")),
+            heroId = Int(Prop(value, "HeroId")),
+            index = Int(Prop(value, "Index")),
+            mapType = Int(Prop(value, "MapType")),
+            replayId = Text(Prop(value, "ReplayId")),
+            version = Text(Prop(value, "Version"))
+        };
+    }
+
+    static object Participant(object value) => new
+    {
+        playerId = Long(Prop(value, "PlayerId")).ToString(CultureInfo.InvariantCulture),
+        name = Text(Prop(value, "Name")),
+        lv = Int(Prop(value, "Lv")), // 升星
+        gold = Int(Prop(value, "Gold")), // 星币
+        heroId = Int(Prop(value, "HeroId")),
+        slot = Int(Prop(value, "Slot")),
+        rank = Int(Prop(value, "Rank")),
+        mapType = Int(Prop(value, "MapType")),
+        giveUp = Bool(Prop(value, "IsGiveUp")),
+        headIcon = Int(Prop(value, "HeadIcon")),
+        background = Int(Prop(value, "Background")),
+        playerLevel = Int(Prop(value, "PlayerLevel"))
+    };
+
+    static object? Prop(object? message, string name) => message == null ? null : ProtocolMessages.Get(message, name);
+    static int Int(object? value) => value == null ? 0 : Convert.ToInt32(value, CultureInfo.InvariantCulture);
+    static bool Bool(object? value) => value is bool result && result;
+    static string Text(object? value) => value as string ?? value?.ToString() ?? "";
+    static DateTime? Utc(long value) => value is > 0 and <= 253402300799
+        ? DateTimeOffset.FromUnixTimeSeconds(value).UtcDateTime : null;
+    static int[] IntArray(object message, string name) =>
+        ProtocolMessages.Enumerable(message, name).Select(Int).ToArray();
+    static object[] Records(object message, string name) =>
+        ProtocolMessages.Enumerable(message, name).Select(Match).ToArray();
+
     public async Task Login(CancellationToken ct)
     {
         await operations.WaitAsync(ct);
@@ -141,7 +301,7 @@ public sealed class SpectatorClient : IAsyncDisposable
     {
         // Official GameSettings.VER1/2 come from RES_VERSION, not outgoing header 1/0/0.
         if(frame.Version1>auth.ProtocolVersion1 || frame.Version2>auth.ProtocolVersion2)
-        { failureStage="server_resource_version"; throw new InvalidDataException("Unsupported server resource version."); }
+        { failureStage="server_resource_version"; throw new UnsupportedResourceVersionException(frame.Version1, frame.Version2, auth.ProtocolVersion1, auth.ProtocolVersion2); }
     }
     void Check(Frame frame,short expected)
     {if(frame.Command!=expected)throw new InvalidDataException("Unexpected response command.");if(frame.Error!=0)throw new OfficialRpcException(frame.Error);ValidateVersion(frame);}
