@@ -2,6 +2,7 @@
 **/obj/
 **/node_modules/
 **/dist/
+**/.vs/
 runtime/*
 !runtime/handoff/
 !runtime/handoff/.gitkeep
@@ -9,5 +10,5 @@ runtime/*
 *.auth
 *.key
 *.auth.json
+**/account.json
 **/credentials/
-

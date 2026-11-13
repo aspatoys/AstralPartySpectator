@@ -66,6 +66,7 @@ jobs:
       - run: dotnet run --project tests/SecurityUnitSmoke/SecurityUnitSmoke.csproj -c Release
       - run: dotnet run --project tests/ClientPolicySmoke/ClientPolicySmoke.csproj -c Release
       - run: dotnet run --project tests/SecurityHttpSmoke/SecurityHttpSmoke.csproj -c Release
+      - run: dotnet run --project tests/CredentialSmoke/CredentialSmoke.csproj -c Release
 
   security-windows:
     name: Verify Windows security boundaries

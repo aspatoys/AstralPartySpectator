@@ -61,6 +61,8 @@ Authorization: Bearer <token>
 | **:18743** | `GET` | `/health` | 否 | 进程存活检查 |
 | **:18743** | `GET` | `/query?id=<观战码>` | 否 | 查询观战码，单次返回结果（支持工具/Mod） |
 | **:18743** | `POST` | `/query` | 否 | 同上，请求体 `{"watchCode":"..."}` |
+| **:18743** | `GET` | `/player?id=<UID>` | 否 | 按 UID 查询玩家公开资料 |
+| **:18743** | `POST` | `/player` | 否 | 同上，请求体 `{"playerId":"..."}` |
 | **:18743** | `GET` | `/ui/config` | 需 `X-Spectator-UI: 1` 头 | 返回本次进程的临时令牌 |
 | **:18743** | `GET` | `/status` | Bearer 令牌 | 认证与服务状态 |
 | **:18744** | `GET` | `/` | 否 | 管理页面入口；未登录显示登录表单 |
@@ -210,6 +212,94 @@ Content-Type: application/json
 - `handReason="server_masked_or_incomplete"` 表示牌面不可用；
 - `cardUid` 是牌实例 ID，`cardId` 是卡牌定义 ID；不要用 `cardId` 去重。
 
+### 按 UID 查询玩家资料
+
+```http
+GET /player?id=565379
+```
+
+也支持 POST：
+
+```http
+POST /player
+Content-Type: application/json
+
+{"playerId":"565379"}
+```
+
+不需要令牌。接口使用临时官方会话读取该 UID 的公开资料，返回后关闭连接。与 `/query` 共用同一时间一个查询、两个等待位和全体用户至少间隔 1 秒的限制，因此同样可能返回 `503 query_busy` 或 `429 rate_limited`。
+
+响应示例：
+
+```json
+{
+  "sampledUtc": "2026-11-07T12:08:15.867695Z",
+  "playerId": "565379",
+  "name": "玩家昵称",
+  "level": 35,
+  "headIcon": 70113,
+  "background": 71046,
+  "online": false,
+  "busy": false,
+  "lastOnlineUtc": "2026-11-07T11:53:57Z",
+  "lastLoginUtc": null,
+  "room": null,
+  "showcase": {
+    "standingPainting": 100113004,
+    "achievementIds": [301, 902, 10000, 601, 10200, 0],
+    "achievements": [
+      {"id": 301, "name": "超鬼", "description": "累计被击倒≥100次", "icon": 301, "conditionType": "TotalDieCount", "param": 100}
+    ],
+    "achievementNames": ["超鬼", "常客", "鬼见愁", "动物追踪者", "你什么超能力？", "成就 0"],
+    "praiseCount": 3345,
+    "statistics": {
+      "fightCount": 1779,
+      "winFightCount": 1588,
+      "roleCardCount": 35,
+      "favoriteHeroId": 102,
+      "favoriteHeroName": "芬妮",
+      "adornCount": 348,
+      "skinCount": 83
+    },
+    "recentMatches": [
+      {
+        "time": 1793702942,
+        "timeUtc": "2026-11-03T10:49:02Z",
+        "rank": 1,
+        "heroId": 102,
+        "heroName": "芬妮",
+        "index": 0,
+        "mapType": 4,
+        "replayId": "1793700627280099",
+        "version": "3.3.0-0.0.0"
+      }
+    ],
+    "replayRecords": [],
+    "matchDetails": [
+      {
+        "index": 0,
+        "participants": [
+          {"playerId": "565379", "name": "玩家昵称", "lv": 32, "gold": 120, "heroId": 102, "heroName": "芬妮", "slot": 0, "rank": 1, "mapType": 4, "giveUp": false, "headIcon": 70113, "background": 71046, "playerLevel": 35}
+        ]
+      }
+    ]
+  }
+}
+```
+
+说明：
+
+- `playerId` 为字符串，其他 ID 字段按官方协议返回数值；
+- `online`/`busy` 和 `lastOnlineUtc` 来自服务器下发的在线状态；玩家在线时可能没有离线时间；
+- `lastLoginUtc` 取服务器好友简要信息中的登录时间字段，服务器未下发时为 `null`；
+- `room` 仅在服务器返回房间信息时出现，包含房间 ID、人数、状态和房间服务器 ID；
+- `showcase` 来自玩家公开主页设置；服务器未返回个人主页数据时为 `null`；
+- `achievementIds`、`recentMatches` 和 `replayRecords` 原样映射官方字段，不补齐或猜测；
+- `achievements` 把 `achievementIds` 逐项映射到本地成就配置（名称、描述、图标、达成条件），`achievementNames` 是同序名称列表；配置中没有的 ID 回退为“成就 <ID>”（含空槽位 `0`）；
+- `matchDetails` 按 `recentMatches` 的 `index` 返回每局四名参与者（昵称、升星 `lv`、星币 `gold`、角色、排位、地图、头像等），其中 `heroName` 同样由本地角色配置映射；某局明细不可用时该项 `participants=null`，不影响其余字段；
+- `favoriteHeroName` 和战绩中的 `heroName` 使用本地角色配置映射，配置缺失时回退为“角色 <ID>”；
+- UID 不存在时返回 `409`，`serverError=12001`；玩家信息暂未就绪时返回 `409`，`serverError=12013`。
+
 ### 认证交接
 
 如果服务端尚未有加密认证文件，可以在游戏正常登录、管理员通过管理端口登录后显式触发。以下请求发送到管理端口（默认 `18744`），不需要请求体：
@@ -221,11 +311,10 @@ Cookie: spectator_admin=<登录响应设置的会话 Cookie>
 
 该接口必须使用管理员 Cookie。未登录返回 `401`，在公共端口访问返回 `404`；公共端口 `/ui/config` 返回的 Bearer token 不能授权导入。
 
-服务端会在交接目录写入一次性 nonce 请求，读取游戏 mod 返回的认证参数后，保存为服务端 AES-GCM 文件：
+服务端会在交接目录写入一次性 nonce 请求，读取游戏 mod 返回的认证参数后，保存为对应账号的明文 JSON 文件：
 
 ```text
-/data/credentials/account.auth
-/data/credentials/account.key
+/data/credentials/accounts/default/account.json
 ```
 
 响应：
@@ -235,6 +324,37 @@ Cookie: spectator_admin=<登录响应设置的会话 Cookie>
 ```
 
 认证交接文件包含敏感材料。它不会通过 HTTP 返回，也不应上传到 GitHub。认证文件只应由受信任的管理员导入。
+
+### 上传 Mod 自动导出的凭据
+
+启用“获取账号凭据”模组（`AccountCredentialMod`）并登录游戏主界面后，取得 `AstralParty_ModLoader/usercredentials/<玩家 UID>/account.json`。向管理端口上传（需要管理员 Cookie）：
+
+```http
+POST /api/admin/accounts/{id}/credentials/files
+Content-Type: multipart/form-data; boundary=...
+Cookie: spectator_admin=<登录会话>
+```
+
+表单字段 `credential` 为单个 `account.json` 文件，最大 128 KB。`{id}` 是管理后台已创建的账号 ID，不要求等于游戏 UID。上传成功立即用于后续查询，无需重启；返回账号状态，不返回凭据。也可向 `POST /api/admin/accounts/{id}/credentials/handoff` 提交同一 JSON 对象。
+
+JSON 字段为 `nonce`（自动导出时为空字符串）、`capturedUtc`、`host`、`port`、`clientVersion`、`connectRequestBase64`、`protocolVersion1`、`protocolVersion2`、`protocolVersion3`。Base64 内容是完整 protobuf `ConnectC2S`，不是加密数据。请通过本机连接或受信任的 HTTPS 上传。
+
+兼容旧版上传：将 `account.auth` 与 `account.key` 分别放在同一表单的 `auth`、`key` 字段，服务端校验解密后保存为 `account.json`。不要混用 JSON 和旧版文件字段。非法 JSON、错误密钥或不完整文件不会替换当前凭据。公开业务端口不提供账号管理和上传接口。
+
+### 同步资源版本（游戏更新后）
+
+服务端下发的帧头带资源版本 `VER1/VER2`，来自游戏当前的 `RES_VERSION`。凭据里的 `protocolVersion1/2` 是导出凭据时游戏客户端自己的资源版本。游戏更新后服务端版本会变高，凭据版本落后时服务端会拒绝该连接，查询返回 `409`，`error=resource_version_unsupported`，`message` 提示重新导出凭据。
+
+管理端口提供重新对齐的接口（需要管理员 Cookie），把该账号接受的资源版本改为指定值，立即生效，无需重启：
+
+```http
+POST /api/admin/accounts/{id}/resource-version
+Content-Type: application/json
+
+{"version1":1,"version2":0}
+```
+
+账号状态里的 `acceptedVersion1/acceptedVersion2` 是该账号当前接受的资源版本，`serverVersion1/serverVersion2` 是服务端最近一次拒绝连接时观测到的版本；服务端尚未拒绝过时为 `0`。重新导出凭据会同时覆盖 `protocolVersion1/2`，无需调用本接口。
 
 ### 访问统计看板（管理端口）
 
@@ -329,7 +449,7 @@ React 后台从 `/api/stats` 读取累计统计，从 `/api/requests` 分页查�
 { "path": "/", "method": "GET", "enabled": false, "statusCode": 503, "message": "<h3>网站维护中</h3><p>公开观战网页端暂时关闭，请稍后访问或使用 Mod 客户端。</p>" }
 ```
 
-可控制公开网页访问 `GET /` 以及 `GET/POST /query`、`GET /health`、`GET /status`、`POST /auth/import`。关闭公开网页访问（`GET /`）后，通过浏览器访问网页将返回指定的 400–599 状态码，并以 `text/html` 直接渲染 HTML 拒绝信息（支持任意 HTML 标签与样式），同时阻断网页端引导凭据获取（`/ui/config`），但不影响游戏 Mod 客户端直接调用 `/query`；关闭 API 接口后返回 `{ "error":"endpoint_disabled", "message":"..." }`。消息限制为 1–4000 字且支持换行与 HTML，开启后恢复原行为。通用安全与版本策略先执行，授权要求不受开关影响。登录和管理策略接口不能关闭。关闭 `/health` 会影响外部健康检查。两个策略文件与统计文件同目录，保存后立即生效并跨重启保留；请求体校验失败返回 400，持久化失败返回错误且不应用新规则。
+可控制公开网页访问 `GET /` 以及 `GET/POST /query`、`GET/POST /player`、`GET /health`、`GET /status`、`POST /auth/import`。关闭公开网页访问（`GET /`）后，通过浏览器访问网页将返回指定的 400–599 状态码，并以 `text/html` 直接渲染 HTML 拒绝信息（支持任意 HTML 标签与样式），同时阻断网页端引导凭据获取（`/ui/config`），但不影响游戏 Mod 客户端直接调用 `/query`；关闭 API 接口后返回 `{ "error":"endpoint_disabled", "message":"..." }`。消息限制为 1–4000 字且支持换行与 HTML，开启后恢复原行为。通用安全与版本策略先执行，授权要求不受开关影响。登录和管理策略接口不能关闭。关闭 `/health` 会影响外部健康检查。两个策略文件与统计文件同目录，保存后立即生效并跨重启保留；请求体校验失败返回 400，持久化失败返回错误且不应用新规则。
 
 ## 错误响应
 
@@ -338,11 +458,27 @@ React 后台从 `/api/stats` 读取累计统计，从 `/api/requests` 分页查�
 ```json
 {
   "error": "operation_failed",
+  "message": "查询失败，请稍后重试。",
   "category": "OfficialRpcException",
   "serverError": 11081,
   "serverMessage": "观战码无效、已过期，或对应房间当前不可观战。"
 }
 ```
+
+`error` 是稳定的机器可读标识，`message` 是可直接展示给用户的中文提示：
+
+| error | HTTP | 含义 |
+|---|---:|---|
+| `resource_version_unsupported` | 409 | 服务端资源版本已高于凭据接受的版本，需重新导出凭据 |
+| `accounts_cooling_down` | 409 | 全部账号都在冷却中，带 `Retry-After` |
+| `accounts_busy` | 409 | 全部账号都在处理其它查询 |
+| `accounts_disabled` | 409 | 全部账号都已被停用 |
+| `no_credentials` | 409 | 尚未配置可用账号凭据 |
+| `query_busy` | 503 | 查询队列已满，带 `Retry-After` |
+| `rate_limited` | 429 | 全局查询间隔或单 IP 限流生效 |
+| `operation_timeout` | 504 | 查询总时限、TCP 建连或 RPC 超时 |
+| `server_rejected` | 409 | 官方服务器拒绝请求，`serverError` 给出官方错误码 |
+| `operation_failed` | 503 | 其它查询失败 |
 
 常见官方错误：
 
@@ -354,6 +490,9 @@ React 后台从 `/api/stats` 读取累计统计，从 `/api/requests` 分页查�
 | 11081 | 观战码无效、已过期，或房间当前不可观战 |
 | 11082 | 观战人数已满 |
 | 11083 | 房间内有玩家离线，暂时无法观战 |
+| 12001 | 玩家不存在或 UID 无效 |
+| 12013 | 玩家信息尚未就绪，请稍后重试 |
+| 12014 | 玩家信息查询过于频繁，请稍后重试 |
 
 HTTP 状态：
 
@@ -363,7 +502,7 @@ HTTP 状态：
 - `403`：来源/IP/UA 策略拒绝，或管理端口浏览器跨源写请求被拒绝；
 - `404`：在错误端口访问隔离的接口，或路径不存在；
 - `405`：方法不支持，例如 `GET /logout`；
-- `409`：官方拒绝操作或当前服务状态不适合操作；
+- `409`：官方拒绝操作、账号暂不可用，或服务端资源版本已高于凭据接受的版本；
 - `429`：全局查询间隔、单 IP 限流、登录失败锁定等限制生效；
 - `503`：查询队列已满、排队超时、连接不可用或查询失败；
 - `504`：查询总时限、TCP 建连或 RPC 操作超时。
@@ -380,6 +519,15 @@ $result.players | ForEach-Object {
   Write-Host "$($_.slot): $($_.nick), 手牌数量=$($_.handCount), 可见=$($_.handKnown)"
   $_.cards | Select-Object cardId,name,battleCost
 }
+```
+
+按 UID 查询玩家资料：
+
+```powershell
+$player = Invoke-RestMethod "$base/player?id=565379" -UserAgent "SpectatorApiClient/1.0" -TimeoutSec 90
+$player | Select-Object playerId,name,level,online,lastOnlineUtc
+$player.showcase.statistics
+$player.showcase.recentMatches | Select-Object -First 5 timeUtc,rank,heroName,mapType
 ```
 
 管理员登录并导入游戏认证（先在游戏中正常登录）。以下 PowerShell 7 示例从交互提示读取密码，Cookie 仅保存在内存 Web 会话中，不写入密码或 Cookie 文件：
@@ -434,10 +582,21 @@ for player in result["players"]:
     print(player["slot"], player["nick"], player["handKnown"])
     for card in player["cards"]:
         print("  ", card["cardId"], card.get("name"), card.get("battleCost"))
+
+player = requests.get(
+    base + "/player",
+    params={"id": "565379"},
+    headers={"User-Agent": "SpectatorApiClient/1.0"},
+    timeout=90,
+)
+player.raise_for_status()
+profile = player.json()
+print(profile["playerId"], profile["name"], profile["level"], profile["online"])
+print(profile.get("showcase", {}).get("statistics"))
 ```
 
 ## 安全边界
 
 纯 API 调用不会绕过服务器权限。只返回官方观战连接实际下发并通过状态机校验的数据；服务器没有提供牌面时，API 不会从旧状态、行动提示或卡牌数量推断手牌。个人认证文件和密钥不得上传到 GitHub、Docker 镜像或前端。
 
-`GET /query` 和 `POST /query` 为公开接口，任何能访问业务端口的人都可以用服务端账号发起查询。要限制使用范围，请在反向代理、防火墙或安全组中配置访问控制。管理端口保持原有网络绑定，由安全组/防火墙限制来源，并通过管理员 Cookie 授权敏感操作。
+`GET /query` 和 `POST /query` 为公开接口，任何能访问业务端口的人都可以用服务端账号发起查询。`GET /player` 和 `POST /player` 同样是公开接口，可以按 UID 读取官方服务器实际返回的玩家公开资料。要限制使用范围，请在反向代理、防火墙或安全组中配置访问控制。管理端口保持原有网络绑定，由安全组/防火墙限制来源，并通过管理员 Cookie 授权敏感操作。

@@ -29,10 +29,11 @@ ENV SPECTATOR_LISTEN=0.0.0.0 \
     SPECTATOR_PROTOCOL_DIR=/data/protocol \
     SPECTATOR_HANDOFF_DIR=/data/handoff \
     SPECTATOR_DATA_DIR=/data/config \
-    SPECTATOR_CACHE_PATH=/data/credentials/account.auth \
+    SPECTATOR_CACHE_PATH=/data/credentials/account.json \
     SPECTATOR_CREDENTIAL_KEY_FILE=/data/credentials/account.key \
+    SPECTATOR_ACCOUNTS_DIR=/data/credentials/accounts \
     SPECTATOR_STATS_FILE=/data/stats/stats.json
-RUN mkdir -p /data/stats /data/credentials /data/handoff
+RUN mkdir -p /data/stats /data/credentials /data/credentials/accounts /data/handoff
 COPY --from=api-build /out ./
 COPY data/protocol /data/protocol
 COPY data/config /data/config

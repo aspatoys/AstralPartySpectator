@@ -64,15 +64,29 @@ docker compose up -d
 
 ## 认证边界
 
-容器不会把凭据编译进镜像。当前认证流程仍然是：游戏内用官方 TapTap 登录 → 用户明确触发 `/auth/import` → 一次性读取游戏生成的认证交接 → 独立观战客户端登录。认证缓存现在是跨平台 AES-GCM 文件：`/data/credentials/account.auth`，密钥单独存放在 `/data/credentials/account.key`，两者都由 Compose 私有 volume 持久化。Base64 交接内容不会进入镜像、前端或日志；应限制 volume 权限，不要把 `.auth` 或 `.key` 提交到仓库。
+容器不会把凭据编译进镜像。启用可选的“获取账号凭据”模组（`AccountCredentialMod`，位于工作区 `modding/workshopmods/AccountCredentialMod/`）后，在游戏内通过官方 TapTap 登录并进入主界面，Mod 自动生成 `AstralParty_ModLoader/usercredentials/<玩家 UID>/account.json`。在管理后台的账号页创建或选择账号，上传这一个 JSON 文件即可热更新，无需重启。每个服务端账号的凭据保存为 `/data/credentials/accounts/<账号 ID>/account.json`，由独立凭据挂载目录持久化。也可继续通过 `/auth/import` 使用显式的一次性认证交接。
 
-不要把 `Sid`、`Extra`、ConnectS2C/ConnectC2S 原文、`.auth` 或 `.key` 文件提交到仓库。协议程序集和配置通过只读 volume 注入，不进入公开镜像源码。
+`account.json` 是明文认证材料，包含 Base64 编码的登录请求；Base64 不是加密。请限制目录权限，仅通过受信任的 HTTPS 或本机管理入口上传，勿公开、同步或分享。使用观战服务前关闭同账号的游戏客户端，避免会话互踢。后台不会回显认证内容，公开网页不接收游戏凭据。
+
+旧版 `account.auth` + `account.key` 仍支持读取和配对上传；上传后统一保存为 `account.json`，原文件不会自动删除。批量转换已有凭据可在私有凭据目录运行 `python3 scripts/convert-credentials.py <凭据目录>` 预览，再加 `--apply` 写入；需要 Python 的 `cryptography` 包。转换保留旧文件，拒绝覆盖内容不同的现有 JSON，新增 JSON 在 Linux 上仅所有者可读写。
+
+不要把 `Sid`、`Extra`、ConnectS2C/ConnectC2S 原文、`account.json`、`.auth` 或 `.key` 文件提交到仓库。协议程序集和配置通过只读 volume 注入，不进入公开镜像源码。
 
 ## 观战范围
 
 只接受官方 PVE 观战；每个玩家单独维护手牌可用性。服务器只提供手牌数量、没有牌面时，网站显示“服务器只提供数量，牌面被遮蔽”，不会用旧快照或猜测补牌。页面不再轮询房间快照，每次查询都重新发起独立请求。
 
 当前网站使用无状态一次性查询：每次 `GET /query?id=<观战码>` 创建临时账号连接，拿到四名玩家结果后自动退出并关闭 TCP，结果只返回给该次请求，服务进程不保存、不长期监听房间。`/query` 是公开接口（不需要 Bearer token）；公共端口的 `/status` 使用进程令牌；管理端口的 `/auth/import` 和管理 API 必须使用已登录的管理员 Cookie。查询总时限为 75 秒，TCP 建连时限为 10 秒。同一时间只允许一个查询，另外最多两个请求等待（不超过 10 秒）；全体用户的查询至少间隔 1 秒，过快返回 `429`。多房间并行需要多个账号/独立认证会话，不能只靠 Compose 扩容解决。API 路由放在 `src/api/Controllers/`，认证、查询队列和统计持久化放在服务/中间件中，`Program.cs` 只负责配置和注册。
+
+## 玩家 UID 查询
+
+公开业务端口支持按 UID 查询玩家在官方服务器上公开的资料：
+
+```http
+GET /player?id=565379
+```
+
+返回玩家昵称、等级、头像与背景、在线状态、最近离线时间，以及服务器下发的个人主页数据，例如常用角色、对战场次、近期战绩、点赞数、四名参与者明细（升星、星币、角色、排位）与展示成就名称。字段以官方实际返回为准，未返回的部分留空，不使用缓存或推测补齐。`POST /player` 接受 `{"playerId":"565379"}`。该接口与观战查询共用同一套一次性官方会话、查询队列和全局 1 秒间隔，并同样受版本策略、限流和接口开关管理。
 
 ## 访问统计与管理控制台 (独立端口)
 
@@ -104,7 +118,7 @@ docker compose up -d
 
 版本策略支持禁用/恢复、每 IP 每分钟 1–600 次的附加限流，以及升级提示、推荐版本和 HTTPS 下载链接。策略对显式 IP 白名单同样生效，不能绕过原有限流。UA 是客户端自报信息，不能防止恶意伪装。成功响应保留原有 JSON，通过 `X-Spectator-Upgrade-Message`（URL 编码 UTF-8）、`X-Spectator-Latest-Version`、`X-Spectator-Upgrade-Url`（URL 编码）传递提示，需 Mod 适配后显示；禁用/版本限流返回 403/429，JSON 包含升级字段。
 
-“接口与网页访问开关”可分别控制公开网页访问 `GET /` 以及 `GET /query`、`POST /query`、`GET /health`、`GET /status`、`POST /auth/import`。关闭公开网页访问（`GET /`）后，浏览器访问网页将返回指定的 400–599 状态码并直接渲染 HTML 拒绝信息（支持 HTML 标签与样式），且不影响游戏 Mod 的接口查询；API 接口关闭后返回 JSON 消息。关闭响应可设置 400–599 状态码和 1–4000 字消息。通用安全和版本检查仍优先执行，受保护接口仍先验证身份。登录和策略管理接口不可关闭，避免锁死后台。策略保存为统计目录下的 `client-policies.json` 和 `endpoint-policies.json`，重启保留，保存失败不会应用未持久化的新规则。
+“接口与网页访问开关”可分别控制公开网页访问 `GET /` 以及 `GET /query`、`POST /query`、`GET /player`、`POST /player`、`GET /health`、`GET /status`、`POST /auth/import`。关闭公开网页访问（`GET /`）后，浏览器访问网页将返回指定的 400–599 状态码并直接渲染 HTML 拒绝信息（支持 HTML 标签与样式），且不影响游戏 Mod 的接口查询；API 接口关闭后返回 JSON 消息。关闭响应可设置 400–599 状态码和 1–4000 字消息。通用安全和版本检查仍优先执行，受保护接口仍先验证身份。登录和策略管理接口不可关闭，避免锁死后台。策略保存为统计目录下的 `client-policies.json` 和 `endpoint-policies.json`，重启保留，保存失败不会应用未持久化的新规则。
 
 请求日志页支持自动刷新当前筛选与页码，沿用顶部刷新间隔并可独立暂停。请求详情默认固定在选中记录，可勾选“跟随此 IP 对同一接口的最新请求”自动更新内容；关闭顶部全局刷新也会暂停跟随。
 

@@ -6,3 +6,8 @@
 runtime
 *.protected
 *.auth.json
+**/account.json
+**/*.auth
+**/*.key
+**/credentials
+**/.vs
