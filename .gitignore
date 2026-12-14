@@ -2,7 +2,10 @@
 **/obj/
 **/node_modules/
 **/dist/
+**/.next/
 **/.vs/
+**/wwwroot/
+.env
 runtime/*
 !runtime/handoff/
 !runtime/handoff/.gitkeep
@@ -10,5 +13,8 @@ runtime/*
 *.auth
 *.key
 *.auth.json
+*.db
+*.db-shm
+*.db-wal
 **/account.json
 **/credentials/

@@ -1,0 +1,8 @@
+<Solution>
+  <Folder Name="/server/">
+    <Project Path="server/Spectator.Shared/Spectator.Shared.csproj" />
+    <Project Path="server/Spectator.Api/Spectator.Api.csproj" />
+    <Project Path="server/Spectator.Admin.Api/Spectator.Admin.Api.csproj" />
+    <Project Path="server/Spectator.Tests/Spectator.Tests.csproj" />
+  </Folder>
+</Solution>
