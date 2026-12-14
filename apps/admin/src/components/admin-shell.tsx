@@ -38,7 +38,7 @@ export function AdminShell({ children }: { children: ReactNode }) {
         </span>
         <div className="leading-tight">
           <div className="text-sm font-semibold text-zinc-900">观战控制台</div>
-          <div className="text-[11px] text-zinc-500">Spectator Admin v2</div>
+          <div className="text-[11px] text-zinc-500">Spectator Admin</div>
         </div>
       </div>
 

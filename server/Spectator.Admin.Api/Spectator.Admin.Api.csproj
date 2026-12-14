@@ -4,7 +4,7 @@
     <TargetFramework>net10.0</TargetFramework>
     <RootNamespace>Spectator.Admin.Api</RootNamespace>
     <AssemblyName>Spectator.Admin.Api</AssemblyName>
-    <Version>2.0.0</Version>
+    <Version>1.0.0</Version>
     <ServerGarbageCollection>false</ServerGarbageCollection>
     <ConcurrentGarbageCollection>true</ConcurrentGarbageCollection>
   </PropertyGroup>

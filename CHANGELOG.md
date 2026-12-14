@@ -1,6 +1,6 @@
 # Changelog
 
-## v2.0.0
+## v1.0.0
 
 ### Architecture
 - Split into public (`apps/web` + `Spectator.Api`) and admin (`apps/admin` + `Spectator.Admin.Api`) services with shared `Spectator.Shared` library on **ASP.NET Core 10** and **Next.js 16 + pnpm + TypeScript**.
