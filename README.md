@@ -23,12 +23,38 @@ AstralPartySpectator/
 └─ Spectator.slnx
 ```
 
-## 快速启动（Docker Compose）
+## 快速启动
+
+### 方式一：Docker Compose（推荐）
+
+使用 GHCR 预构建镜像直接部署：
+
+```bash
+cp .env.example .env
+docker compose -f docker-compose.yml pull
+docker compose -f docker-compose.yml up -d
+docker compose -f docker-compose.yml ps
+```
+
+或从本地源码构建启动：
 
 ```bash
 cp .env.example .env
 docker compose up --build -d
 docker compose ps
+```
+
+### 方式二：Windows x64 便携自部署（免 Docker / 免 Node.js）
+
+从 GitHub Releases 下载对应压缩包解压后，双击 `start.cmd`（或运行 `.\start.ps1`）即可同时拉起公共端与管理端：
+
+- **`AstralPartySpectator-<版本>-win-x64-self-contained.zip`**：内置 .NET 10 运行时，开箱即用；
+- **`AstralPartySpectator-<版本>-win-x64-runtime.zip`**：体积更小，需先安装 [ASP.NET Core 10.0 Runtime (x64)](https://dotnet.microsoft.com/download/dotnet/10.0)。
+
+本地打包两个 Windows x64 压缩包：
+
+```powershell
+.\scripts\package-win-x64.ps1 -Tag v2.0.0 -OutputDir dist
 ```
 
 启动后访问：

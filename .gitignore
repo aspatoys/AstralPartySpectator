@@ -2,6 +2,7 @@
 **/obj/
 **/node_modules/
 **/dist/
+**/out/
 **/.next/
 **/.vs/
 **/wwwroot/

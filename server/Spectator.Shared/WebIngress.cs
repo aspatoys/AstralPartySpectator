@@ -64,6 +64,8 @@ public static class WebIngress
 
         app.UseWebSockets();
 
+        app.UseDefaultFiles();
+
         app.UseStaticFiles(new StaticFileOptions
         {
             ContentTypeProvider = ContentTypes,
@@ -89,8 +91,46 @@ public static class WebIngress
                 return;
             }
 
-            var forwarder = context.RequestServices.GetRequiredService<IHttpForwarder>();
             var options = context.RequestServices.GetRequiredService<IOptions<WebIngressOptions>>().Value;
+            if (string.IsNullOrWhiteSpace(options.SsrUpstream))
+            {
+                // Standalone mode (no Node.js SSR server): serve exported static HTML pages from wwwroot.
+                if (HttpMethods.IsGet(context.Request.Method) || HttpMethods.IsHead(context.Request.Method))
+                {
+                    var env = context.RequestServices.GetRequiredService<Microsoft.AspNetCore.Hosting.IWebHostEnvironment>();
+                    var reqPath = (context.Request.Path.Value ?? "/").Trim('/');
+                    var candidates = new[]
+                    {
+                        Path.Combine(env.WebRootPath ?? "", reqPath, "index.html"),
+                        Path.Combine(env.WebRootPath ?? "", $"{reqPath}.html"),
+                    };
+                    foreach (var file in candidates)
+                    {
+                        if (!string.IsNullOrEmpty(env.WebRootPath) &&
+                            Path.GetFullPath(file).StartsWith(Path.GetFullPath(env.WebRootPath), StringComparison.OrdinalIgnoreCase) &&
+                            File.Exists(file))
+                        {
+                            context.Response.ContentType = "text/html; charset=utf-8";
+                            await context.Response.SendFileAsync(file, context.RequestAborted);
+                            return;
+                        }
+                    }
+
+                    var notFound = Path.Combine(env.WebRootPath ?? "", "404.html");
+                    if (!string.IsNullOrEmpty(env.WebRootPath) && File.Exists(notFound))
+                    {
+                        context.Response.StatusCode = StatusCodes.Status404NotFound;
+                        context.Response.ContentType = "text/html; charset=utf-8";
+                        await context.Response.SendFileAsync(notFound, context.RequestAborted);
+                        return;
+                    }
+                }
+
+                context.Response.StatusCode = StatusCodes.Status404NotFound;
+                return;
+            }
+
+            var forwarder = context.RequestServices.GetRequiredService<IHttpForwarder>();
             var destination = NormalizeDestination(options.SsrUpstream);
 
             var error = await forwarder.SendAsync(

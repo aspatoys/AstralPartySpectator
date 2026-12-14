@@ -21,6 +21,11 @@ builder.Services
 var app = builder.Build();
 
 app.UseSpectatorServiceDefaults();
+app.Use(async (context, next) =>
+{
+    context.Response.Headers["X-Robots-Tag"] = "noindex, nofollow";
+    await next();
+});
 app.UseSpectatorWebIngress();
 
 app.MapSpectatorServiceEndpoints();
