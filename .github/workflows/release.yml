@@ -195,6 +195,7 @@ jobs:
           EOF
 
           gh release create "${TAG}" \
+            --repo "${REPO}" \
             "release-assets/${SC_ZIP}" \
             "release-assets/${RT_ZIP}" \
             "release-assets/SHA256SUMS.txt" \
