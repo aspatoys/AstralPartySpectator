@@ -1,5 +1,14 @@
 # Changelog
 
+## v1.1.0
+
+### International Server & Multi-Region Support
+- Added support for international server (`AuthType.Abroad`) credentials alongside China server (`AuthType.China`) credentials in `SpectatorSession` and `CredentialStore`.
+- Parsed international JWT (`Abroad.Sid`) expiration (`exp`) upfront to surface `credentials_expired` before dialing and display token expiry status in the Admin Console.
+- Partitioned account selection, positive/negative caches, single-flight coalescing, and resource-version blocks by region (`china` / `abroad`) so China and international servers operate independently.
+- Extended `GET /query?id=<watchCode>&region=cn|int`, `POST /query` (`{"watchCode":"...","region":"cn|int"}`), and `GET /api/system` (`regions` summary) with optional region routing (defaults to `china` for full backward compatibility).
+- Added region selector (`国服` / `国际服`) to the public hand-viewer board and region/JWT-expiry badges to the Admin Console account pool.
+
 ## v1.0.0
 
 ### Architecture

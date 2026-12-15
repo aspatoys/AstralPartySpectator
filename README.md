@@ -54,7 +54,7 @@ docker compose ps
 本地打包两个 Windows x64 压缩包：
 
 ```powershell
-.\scripts\package-win-x64.ps1 -Tag v1.0.0 -OutputDir dist
+.\scripts\package-win-x64.ps1 -Tag v1.1.0 -OutputDir dist
 ```
 
 启动后访问：
