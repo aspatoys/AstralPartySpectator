@@ -155,7 +155,7 @@ export function AccountsView() {
     <div className="space-y-6">
       <PageHeader
         title="官方账号池"
-        description="上传由 AccountCredentialMod 导出的 account.json 凭据即可热更新，无需重启。使用观战服务前请关闭同账号游戏客户端避免互踢。"
+        description="支持国服（China）与国际服（Abroad）凭据。上传由 AccountCredentialMod 导出的 account.json 即可自动识别区服并热更新，无需重启；使用前请关闭同账号游戏客户端避免互踢。"
         actions={
           <>
             <Button variant="outline" onClick={() => void load()} disabled={loading}>
@@ -228,7 +228,12 @@ export function AccountsView() {
                     <span className="rounded bg-zinc-100 px-1.5 py-0.5 font-mono text-[11px] text-zinc-600">
                       {acc.id}
                     </span>
-                    <Badge variant={acc.isAvailable ? "success" : acc.hasCredentials ? "warning" : "neutral"}>
+                    {acc.region && (
+                      <Badge variant={acc.region === "abroad" ? "info" : "neutral"}>
+                        {acc.region === "abroad" ? "国际服 (INT)" : "国服 (CN)"}
+                      </Badge>
+                    )}
+                    <Badge variant={acc.isAvailable ? "success" : acc.tokenExpired && !acc.keepAliveConnected ? "danger" : acc.hasCredentials ? "warning" : "neutral"}>
                       {acc.isAvailable ? (
                         <>
                           <CheckCircle2 className="size-3" /> 就绪可用
@@ -237,6 +242,8 @@ export function AccountsView() {
                         "待上传凭据"
                       ) : !acc.enabled ? (
                         "已停用"
+                      ) : acc.tokenExpired && !acc.keepAliveConnected ? (
+                        "凭据已过期"
                       ) : (
                         "冷却中"
                       )}
@@ -244,6 +251,12 @@ export function AccountsView() {
                     {acc.keepAliveConnected && <Badge variant="info">长连接已建立</Badge>}
                     {acc.inFlight > 0 && <Badge variant="info">查询中 ({acc.inFlight})</Badge>}
                     {staleVersion && <Badge variant="danger">资源版本落后</Badge>}
+                    {acc.tokenExpiresUtc && !acc.tokenExpired && (
+                      <Badge variant="warning">JWT 有效至 {formatDateTime(acc.tokenExpiresUtc)}</Badge>
+                    )}
+                    {acc.tokenExpired && acc.keepAliveConnected && (
+                      <Badge variant="warning">JWT 已过期（长连维持中）</Badge>
+                    )}
                   </div>
 
                   <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-zinc-500">

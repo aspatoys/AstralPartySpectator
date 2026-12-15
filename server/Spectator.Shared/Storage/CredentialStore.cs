@@ -180,6 +180,11 @@ public sealed partial class CredentialStore
         {
             throw new InvalidDataException("protocolVersion out of range (0..255)");
         }
+
+        if (!SpectatorRegion.TryNormalizeCredentialField(handoff.Region, out _))
+        {
+            throw new InvalidDataException("region invalid (expected china, abroad, or empty)");
+        }
     }
 
     public static string ValidateAccountId(string id)

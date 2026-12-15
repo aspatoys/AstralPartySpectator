@@ -32,6 +32,7 @@ public sealed class AdminAccountsController(
         {
             AuthHandoff? h = null;
             try { h = credentials.TryLoad(r.Id); } catch { /* ignore */ }
+            var inferredRegion = h is null ? null : SpectatorRegion.InferFromHostOrField(h.Region, h.Host);
             bool avail = r.Enabled && h is not null && (r.CooldownUntilUtc is null || r.CooldownUntilUtc <= DateTime.UtcNow);
             return new AccountStatusDto(
                 Id: r.Id, Label: r.Label, Enabled: r.Enabled, HasCredentials: h is not null,
@@ -41,7 +42,7 @@ public sealed class AdminAccountsController(
                 SuccessCount: r.SuccessCount, FailureCount: r.FailureCount, KickCount: r.KickCount,
                 ConsecutiveFailures: r.ConsecutiveFailures, InFlight: 0, KeepAliveConnected: false,
                 AcceptedVersion1: h?.ProtocolVersion1 ?? 0, AcceptedVersion2: h?.ProtocolVersion2 ?? 0,
-                ServerVersion1: 0, ServerVersion2: 0, IsAvailable: avail);
+                ServerVersion1: 0, ServerVersion2: 0, IsAvailable: avail, Region: inferredRegion);
         }).ToArray();
 
         return Ok(new AccountPoolSummaryDto(
@@ -154,7 +155,8 @@ public sealed class AdminAccountsController(
             credentials.Save(id, handoff);
             store.RecordAccountTest(id);
             await bridge.NotifyAccountsReloadAsync(HttpContext.RequestAborted);
-            return Ok(new { ok = true, id, host = handoff.Host, port = handoff.Port, clientVersion = handoff.ClientVersion });
+            var region = SpectatorRegion.InferFromHostOrField(handoff.Region, handoff.Host);
+            return Ok(new { ok = true, id, region, host = handoff.Host, port = handoff.Port, clientVersion = handoff.ClientVersion });
         }
         catch (Exception ex) when (ex is ArgumentException or InvalidDataException)
         {

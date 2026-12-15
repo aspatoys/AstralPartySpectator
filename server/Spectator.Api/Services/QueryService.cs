@@ -42,11 +42,15 @@ public sealed class QueryService(
     private readonly ConcurrentDictionary<string, Task<SpectatorSnapshotDto>> inFlight = new(StringComparer.Ordinal);
     private readonly SpectatorOptions opts = options.Value;
 
-    public async Task<QueryExecutionResult> QueryWatchCodeAsync(string watchCode, CancellationToken ct)
+    public Task<QueryExecutionResult> QueryWatchCodeAsync(string watchCode, CancellationToken ct) =>
+        QueryWatchCodeAsync(watchCode, SpectatorRegion.China, ct);
+
+    public async Task<QueryExecutionResult> QueryWatchCodeAsync(string watchCode, string region, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
-        var posKey = "pos:" + watchCode;
-        var negKey = "neg:" + watchCode;
+        var scopeKey = region + ":" + watchCode;
+        var posKey = "pos:" + scopeKey;
+        var negKey = "neg:" + scopeKey;
 
         if (cache.TryGetValue(posKey, out SpectatorSnapshotDto? cachedSnap) && cachedSnap is not null)
             return new QueryExecutionResult(cachedSnap, FromCache: true);
@@ -54,20 +58,20 @@ public sealed class QueryService(
         if (cache.TryGetValue(negKey, out CachedNegative? cachedNeg) && cachedNeg is not null)
             throw cachedNeg.ToException();
 
-        // Single-flight coalescing per watchCode
+        // Single-flight coalescing per (region, watchCode)
         while (true)
         {
             ct.ThrowIfCancellationRequested();
-            if (inFlight.TryGetValue(watchCode, out var existing))
+            if (inFlight.TryGetValue(scopeKey, out var existing))
             {
                 var snap = await existing.WaitAsync(ct).ConfigureAwait(false);
                 return new QueryExecutionResult(snap, FromCache: true);
             }
 
             var tcs = new TaskCompletionSource<SpectatorSnapshotDto>(TaskCreationOptions.RunContinuationsAsynchronously);
-            if (!inFlight.TryAdd(watchCode, tcs.Task)) continue;
+            if (!inFlight.TryAdd(scopeKey, tcs.Task)) continue;
 
-            _ = ExecuteCoalescedAsync(watchCode, posKey, negKey, tcs);
+            _ = ExecuteCoalescedAsync(watchCode, region, scopeKey, posKey, negKey, tcs);
             var result = await tcs.Task.WaitAsync(ct).ConfigureAwait(false);
             return new QueryExecutionResult(result, FromCache: false);
         }
@@ -75,13 +79,15 @@ public sealed class QueryService(
 
     private async Task ExecuteCoalescedAsync(
         string watchCode,
+        string region,
+        string scopeKey,
         string posKey,
         string negKey,
         TaskCompletionSource<SpectatorSnapshotDto> tcs)
     {
         try
         {
-            var snap = await DispatchToAccountPoolAsync(watchCode).ConfigureAwait(false);
+            var snap = await DispatchToAccountPoolAsync(watchCode, region).ConfigureAwait(false);
             cache.Remove(negKey);
             if (opts.ClampedCacheTtlMilliseconds > 0)
             {
@@ -100,16 +106,17 @@ public sealed class QueryService(
         }
         finally
         {
-            inFlight.TryRemove(new KeyValuePair<string, Task<SpectatorSnapshotDto>>(watchCode, tcs.Task));
+            inFlight.TryRemove(new KeyValuePair<string, Task<SpectatorSnapshotDto>>(scopeKey, tcs.Task));
         }
     }
 
-    private async Task<SpectatorSnapshotDto> DispatchToAccountPoolAsync(string watchCode)
+    private async Task<SpectatorSnapshotDto> DispatchToAccountPoolAsync(string watchCode, string region)
     {
-        var block = pool.ResourceVersionBlock;
+        var block = pool.GetResourceVersionBlock(region);
         if (block is not null) throw block;
-        if (!pool.AnyCredentialed) throw new AccountUnavailableException("no_credentials");
-        if (!pool.AnyEnabled) throw new AccountUnavailableException("accounts_disabled");
+        if (!pool.AnyCredentialed(region)) throw new AccountUnavailableException("no_credentials");
+        if (!pool.AnyEnabled(region)) throw new AccountUnavailableException("accounts_disabled");
+        if (!pool.AnyNonExpiredOrLive(region)) throw new AccountUnavailableException("credentials_expired");
 
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(opts.ClampedQueryTimeoutSeconds));
         var ct = deadline.Token;
@@ -125,10 +132,10 @@ public sealed class QueryService(
 
             while (true)
             {
-                var candidates = pool.PickOrderedAvailable(tried);
+                var candidates = pool.PickOrderedAvailable(region, tried);
                 if (candidates.Count == 0)
                 {
-                    if (tried.Count == 0) throw BuildUnavailableException();
+                    if (tried.Count == 0) throw BuildUnavailableException(region);
                     break;
                 }
 
@@ -192,10 +199,15 @@ public sealed class QueryService(
                     }
 
                     bool isKick = ex is SessionKickedException;
+                    bool isExpired = ex is CredentialExpiredException;
                     bool isFreq = ex is OfficialRpcException rpc && rpc.Code == 12014;
                     bool isTransport = ex is IOException or InvalidDataException;
-                    TimeSpan? cooldown = isFreq ? TimeSpan.FromSeconds(10) : (isKick || isTransport) ? TimeSpan.FromSeconds(60) : null;
-                    string tag = ex is OfficialRpcException rpc2 ? rpc2.Code.ToString() : ex.GetType().Name;
+                    TimeSpan? cooldown = isExpired
+                        ? null
+                        : isFreq ? TimeSpan.FromSeconds(10) : (isKick || isTransport) ? TimeSpan.FromSeconds(60) : null;
+                    string tag = isExpired
+                        ? "credential_expired"
+                        : ex is OfficialRpcException rpc2 ? rpc2.Code.ToString() : ex.GetType().Name;
 
                     pool.RecordFailure(selected, tag, kick: isKick, cooldown: cooldown);
                     if (!IsRetryableAccountError(ex) || tried.Count >= 3) throw;
@@ -315,16 +327,17 @@ public sealed class QueryService(
     }
 
     private static bool IsRetryableAccountError(Exception ex) =>
-        ex is IOException or InvalidDataException or SessionKickedException ||
-        (ex is OfficialRpcException rpc && rpc.Code == 12014);
+        ex is IOException or InvalidDataException or SessionKickedException or CredentialExpiredException ||
+        (ex is OfficialRpcException rpc && (rpc.Code == 12014 || (rpc.Command == 5002 && rpc.Code == 10000)));
 
-    private Exception BuildUnavailableException()
+    private Exception BuildUnavailableException(string region)
     {
-        var block = pool.ResourceVersionBlock;
+        var block = pool.GetResourceVersionBlock(region);
         if (block is not null) return block;
-        if (!pool.AnyCredentialed) return new AccountUnavailableException("no_credentials");
-        if (!pool.AnyEnabled) return new AccountUnavailableException("accounts_disabled");
-        var next = pool.NextCooldownUtc;
+        if (!pool.AnyCredentialed(region)) return new AccountUnavailableException("no_credentials");
+        if (!pool.AnyEnabled(region)) return new AccountUnavailableException("accounts_disabled");
+        if (!pool.AnyNonExpiredOrLive(region)) return new AccountUnavailableException("credentials_expired");
+        var next = pool.GetNextCooldownUtc(region);
         return next is null
             ? new AccountUnavailableException("accounts_busy", TimeSpan.FromSeconds(1))
             : new AccountUnavailableException("accounts_cooling_down", next.Value - DateTime.UtcNow);

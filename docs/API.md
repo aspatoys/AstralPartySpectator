@@ -6,9 +6,9 @@
 
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
-| `GET` | `/query?id=<观战码>` | 按观战码查询官方 PVE 房间四名玩家手牌（兼容 `/api/query` 与 `HandViewerMod`） |
-| `POST` | `/query` | 同上，JSON 请求体 `{"watchCode":"..."}` |
-| `GET` | `/api/system` | 公开服务就绪状态、可用账号数与连接模式 |
+| `GET` | `/query?id=<观战码>&region=cn\|int` | 按观战码查询官方 PVE 房间四名玩家手牌（`region` 可选，默认 `cn`/`china`，国际服传 `int`/`abroad`；兼容 `/api/query` 与 `HandViewerMod`） |
+| `POST` | `/query` | 同上，JSON 请求体 `{"watchCode":"...","region":"cn\|int"}`（`region` 可省略） |
+| `GET` | `/api/system` | 公开服务就绪状态、分区服可用账号数与连接模式 |
 | `GET` | `/health` | 容器存活探针 |
 | `GET` | `/docs` | 在线 API 文档页面 |
 | `GET` | `/scalar/v1` | Scalar OpenAPI 调试界面 |

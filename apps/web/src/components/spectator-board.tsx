@@ -16,7 +16,7 @@ import {
   Sparkles,
   Swords,
 } from "lucide-react";
-import type { HandCard, PlayerHand, PublicSystemStatus, QueryErrorPayload, SpectatorSnapshot } from "@/lib/types";
+import type { HandCard, PlayerHand, PublicSystemStatus, QueryErrorPayload, ServerRegion, SpectatorSnapshot } from "@/lib/types";
 import { DEMO_SNAPSHOT } from "@/lib/demo-data";
 import { getCardArtUrl, getHeroArtUrl, HERO_DATABASE } from "@/lib/heroes";
 import { CardDetailDialog } from "@/components/card-detail-dialog";
@@ -40,6 +40,7 @@ function groupHandCards(cards: HandCard[]): GroupedCard[] {
 
 export function SpectatorBoard() {
   const [watchCode, setWatchCode] = useState("");
+  const [region, setRegion] = useState<ServerRegion>("china");
   const [status, setStatus] = useState<PublicSystemStatus | null>(null);
   const [snapshot, setSnapshot] = useState<SpectatorSnapshot | null>(null);
   const [isDemo, setIsDemo] = useState(false);
@@ -72,7 +73,9 @@ export function SpectatorBoard() {
     const start = performance.now();
 
     try {
-      const res = await fetch(`/query?id=${encodeURIComponent(code)}`, { cache: "no-store" });
+      const qs = new URLSearchParams({ id: code });
+      if (region === "abroad") qs.set("region", "abroad");
+      const res = await fetch(`/query?${qs.toString()}`, { cache: "no-store" });
       const elapsed = Math.round(performance.now() - start);
       const body = await res.json().catch(() => null);
 
@@ -120,6 +123,11 @@ export function SpectatorBoard() {
       .catch(() => toast.error("复制失败"));
   }
 
+  const regionStatus = status?.regions?.[region];
+  const ready = regionStatus ? regionStatus.ready : status?.ready ?? false;
+  const availableAccounts = regionStatus ? regionStatus.availableAccounts : status?.availableAccounts ?? 0;
+  const totalAccounts = regionStatus ? regionStatus.totalAccounts : status?.totalAccounts ?? 0;
+
   return (
     <div className="space-y-6">
       {/* Query Hero Card */}
@@ -130,27 +138,54 @@ export function SpectatorBoard() {
               官方 PVE 观战手牌查询
             </h1>
             <p className="mt-1 text-sm text-zinc-500">
-              输入对局观战码即可一次性拉取四名玩家当前公开属性与手牌，支持 HandViewerMod 同款接口。
+              输入对局观战码即可一次性拉取四名玩家当前公开属性与手牌，支持国服与国际服查询及 HandViewerMod 同款接口。
             </p>
           </div>
 
           {status && (
             <div className="inline-flex items-center gap-2 rounded-full border border-zinc-200 bg-zinc-50 px-3 py-1 text-xs">
               <span
-                className={`size-2 rounded-full ${status.ready ? "bg-emerald-500" : "bg-amber-500"}`}
+                className={`size-2 rounded-full ${ready ? "bg-emerald-500" : "bg-amber-500"}`}
                 aria-hidden="true"
               />
               <span className="font-medium text-zinc-700">
-                {status.ready ? "服务就绪" : "暂无可用账号"}
+                {region === "abroad" ? "国际服" : "国服"} · {ready ? "服务就绪" : "暂无可用账号"}
               </span>
               <span className="font-mono text-zinc-400">
-                {status.availableAccounts}/{status.totalAccounts}
+                {availableAccounts}/{totalAccounts}
               </span>
             </div>
           )}
         </div>
 
         <form onSubmit={onSubmit} className="mt-5 flex flex-col gap-2.5 sm:flex-row">
+          <div
+            role="group"
+            aria-label="选择游戏区服"
+            className="inline-flex h-11 shrink-0 items-center rounded-xl border border-zinc-200 bg-zinc-50 p-1"
+          >
+            {(
+              [
+                { value: "china", label: "国服" },
+                { value: "abroad", label: "国际服" },
+              ] as const
+            ).map((opt) => (
+              <button
+                key={opt.value}
+                type="button"
+                aria-pressed={region === opt.value}
+                onClick={() => setRegion(opt.value)}
+                className={`h-9 rounded-lg px-3.5 text-xs font-medium transition-colors ${
+                  region === opt.value
+                    ? "bg-white text-zinc-900 shadow-xs"
+                    : "text-zinc-500 hover:text-zinc-900"
+                }`}
+              >
+                {opt.label}
+              </button>
+            ))}
+          </div>
+
           <div className="relative flex-1">
             <Search
               className="pointer-events-none absolute top-1/2 left-3.5 size-4 -translate-y-1/2 text-zinc-400"

@@ -1,5 +1,8 @@
 using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
+using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
 using Spectator.Api.Engine;
 using Spectator.Api.Services;
 using Spectator.Shared.Analytics;
@@ -53,6 +56,98 @@ public sealed class FrameAndProtocolTests
         Assert.False(QueryService.IsClientOrRoomRejection(new OfficialRpcException(10000, 5002)));
         Assert.False(QueryService.IsClientOrRoomRejection(new OfficialRpcException(12014, 5192)));
         Assert.False(QueryService.IsClientOrRoomRejection(new SessionKickedException()));
+    }
+
+    [Fact]
+    public void SpectatorRegion_NormalizesAliasesAndRejectsInvalidValues()
+    {
+        Assert.True(SpectatorRegion.TryNormalizeQuery(null, out var r1) && r1 == SpectatorRegion.China);
+        Assert.True(SpectatorRegion.TryNormalizeQuery("", out var r2) && r2 == SpectatorRegion.China);
+        Assert.True(SpectatorRegion.TryNormalizeQuery("CN", out var r3) && r3 == SpectatorRegion.China);
+        Assert.True(SpectatorRegion.TryNormalizeQuery("china", out var r4) && r4 == SpectatorRegion.China);
+        Assert.True(SpectatorRegion.TryNormalizeQuery("int", out var r5) && r5 == SpectatorRegion.Abroad);
+        Assert.True(SpectatorRegion.TryNormalizeQuery("INTL", out var r6) && r6 == SpectatorRegion.Abroad);
+        Assert.True(SpectatorRegion.TryNormalizeQuery("abroad", out var r7) && r7 == SpectatorRegion.Abroad);
+        Assert.True(SpectatorRegion.TryNormalizeQuery("global", out var r8) && r8 == SpectatorRegion.Abroad);
+        Assert.False(SpectatorRegion.TryNormalizeQuery("mars", out _));
+        Assert.Equal(SpectatorRegion.Abroad, SpectatorRegion.InferFromHostOrField("", "game-int-01.star-engine.com"));
+        Assert.Equal(SpectatorRegion.China, SpectatorRegion.InferFromHostOrField("", "se-jump-cn-01.feimogames.com"));
+    }
+
+    [Fact]
+    public void SpectatorSession_TryParseJwtExpiry_ReadsExpAndIgnoresOpaqueTokens()
+    {
+        var exp = new DateTimeOffset(2030, 1, 2, 3, 4, 5, TimeSpan.Zero);
+        var jwt = BuildJwt(exp.ToUnixTimeSeconds());
+        Assert.Equal(exp.UtcDateTime, SpectatorSession.TryParseJwtExpiry(jwt));
+        Assert.Null(SpectatorSession.TryParseJwtExpiry("opaque-cn-session-token"));
+        Assert.Null(SpectatorSession.TryParseJwtExpiry(""));
+    }
+
+    [Fact]
+    public async Task SpectatorSession_InspectsChinaAndAbroadCredentialsAndRejectsExpiredJwt()
+    {
+        var protocolDir = LocateProtocolDirectory();
+        using var protocol = new ProtocolMessages(protocolDir);
+
+        var cnBytes = protocol.MessageBytes(protocol.Create("party.protocol.ConnectC2S", new Dictionary<string, object?>
+        {
+            ["Auth"] = "China",
+            ["China"] = new Dictionary<string, object?> { ["Sid"] = "cn-opaque-sid" },
+        }));
+        var cnHandoff = new AuthHandoff("", DateTime.UtcNow, "se-jump-cn-01.feimogames.com", 8800, "3.3.0",
+            Convert.ToBase64String(cnBytes), 2, 0, 0, "china");
+        var (cnRegion, cnExp) = SpectatorSession.InspectCredential(protocol, cnHandoff);
+        Assert.Equal(SpectatorRegion.China, cnRegion);
+        Assert.Null(cnExp);
+
+        var futureExp = DateTimeOffset.UtcNow.AddMinutes(45).ToUnixTimeSeconds();
+        var intBytes = protocol.MessageBytes(protocol.Create("party.protocol.ConnectC2S", new Dictionary<string, object?>
+        {
+            ["Auth"] = "Abroad",
+            ["Abroad"] = new Dictionary<string, object?> { ["Source"] = 2, ["Sid"] = BuildJwt(futureExp) },
+        }));
+        var intHandoff = new AuthHandoff("", DateTime.UtcNow, "game-int-01.star-engine.com", 8800, "3.3.0",
+            Convert.ToBase64String(intBytes), 2, 0, 0, "abroad");
+        var (intRegion, intExp) = SpectatorSession.InspectCredential(protocol, intHandoff);
+        Assert.Equal(SpectatorRegion.Abroad, intRegion);
+        Assert.Equal(DateTimeOffset.FromUnixTimeSeconds(futureExp).UtcDateTime, intExp);
+
+        // Region mismatch must be rejected
+        var mismatch = intHandoff with { Region = "china" };
+        Assert.Throws<InvalidDataException>(() => SpectatorSession.InspectCredential(protocol, mismatch));
+
+        // Expired international JWT fails before dialing TCP
+        var expiredExp = DateTimeOffset.UtcNow.AddMinutes(-5).ToUnixTimeSeconds();
+        var expiredBytes = protocol.MessageBytes(protocol.Create("party.protocol.ConnectC2S", new Dictionary<string, object?>
+        {
+            ["Auth"] = "Abroad",
+            ["Abroad"] = new Dictionary<string, object?> { ["Source"] = 2, ["Sid"] = BuildJwt(expiredExp) },
+        }));
+        var expiredHandoff = new AuthHandoff("", DateTime.UtcNow, "127.0.0.1", 1, "3.3.0",
+            Convert.ToBase64String(expiredBytes), 2, 0, 0, "abroad");
+        await using var session = new SpectatorSession(protocol, expiredHandoff);
+        await Assert.ThrowsAsync<CredentialExpiredException>(() => session.LoginAsync(CancellationToken.None));
+    }
+
+    internal static string BuildJwt(long expUnixSeconds)
+    {
+        static string Base64Url(string text) =>
+            Convert.ToBase64String(Encoding.UTF8.GetBytes(text)).TrimEnd('=').Replace('+', '-').Replace('/', '_');
+        return $"{Base64Url("{\"alg\":\"HS256\",\"typ\":\"JWT\"}")}.{Base64Url($"{{\"exp\":{expUnixSeconds}}}")}.sig";
+    }
+
+    internal static string LocateProtocolDirectory()
+    {
+        var dir = new DirectoryInfo(AppContext.BaseDirectory);
+        while (dir is not null)
+        {
+            var candidate = Path.Combine(dir.FullName, "data", "protocol");
+            if (File.Exists(Path.Combine(candidate, "AstralParty.Runtime.dll")))
+                return candidate;
+            dir = dir.Parent;
+        }
+        throw new DirectoryNotFoundException("Could not locate data/protocol directory for tests.");
     }
 }
 
@@ -157,6 +252,66 @@ public sealed class StorageAndAnalyticsTests : IDisposable
         var csv = store.ExportCsv(new AnalyticsFilter());
         Assert.Contains("ABC123", csv);
         Assert.Contains("/wp-login.php", csv);
+    }
+
+    [Fact]
+    public async Task AccountPoolService_IsolatesRegionsAndVersionBlocksAndExpiredJwt()
+    {
+        var opts = new SpectatorOptions
+        {
+            DataDirectory = tempDir,
+            ProtocolDirectory = FrameAndProtocolTests.LocateProtocolDirectory(),
+            KeepAliveEnabled = false,
+            KeepAliveIdleSeconds = 45,
+        };
+        var store = new SpectatorStore(opts.SpectatorDbPath, opts);
+        var creds = new CredentialStore(opts.CredentialsDirectory);
+        using var protocol = new ProtocolMessages(opts.ProtocolDirectory);
+        var policies = new PolicyCacheService(store);
+
+        store.CreateAccount("int-live", "国际服主号");
+        store.CreateAccount("int-expired", "国际服过期号");
+
+        var cnBytes = protocol.MessageBytes(protocol.Create("party.protocol.ConnectC2S", new Dictionary<string, object?>
+        {
+            ["Auth"] = "China",
+            ["China"] = new Dictionary<string, object?> { ["Sid"] = "cn-sid" },
+        }));
+        var intLiveBytes = protocol.MessageBytes(protocol.Create("party.protocol.ConnectC2S", new Dictionary<string, object?>
+        {
+            ["Auth"] = "Abroad",
+            ["Abroad"] = new Dictionary<string, object?> { ["Source"] = 2, ["Sid"] = FrameAndProtocolTests.BuildJwt(DateTimeOffset.UtcNow.AddMinutes(40).ToUnixTimeSeconds()) },
+        }));
+        var intExpiredBytes = protocol.MessageBytes(protocol.Create("party.protocol.ConnectC2S", new Dictionary<string, object?>
+        {
+            ["Auth"] = "Abroad",
+            ["Abroad"] = new Dictionary<string, object?> { ["Source"] = 2, ["Sid"] = FrameAndProtocolTests.BuildJwt(DateTimeOffset.UtcNow.AddMinutes(-10).ToUnixTimeSeconds()) },
+        }));
+
+        creds.Save("default", new AuthHandoff("", DateTime.UtcNow, "se-jump-cn-01.feimogames.com", 8800, "3.3.0", Convert.ToBase64String(cnBytes), 2, 0, 0, "china"));
+        creds.Save("int-live", new AuthHandoff("", DateTime.UtcNow, "game-int-01.star-engine.com", 8800, "3.3.0", Convert.ToBase64String(intLiveBytes), 2, 0, 0, "abroad"));
+        creds.Save("int-expired", new AuthHandoff("", DateTime.UtcNow, "game-int-01.star-engine.com", 8800, "3.3.0", Convert.ToBase64String(intExpiredBytes), 2, 0, 0, "abroad"));
+
+        await using var pool = new AccountPoolService(store, creds, protocol, policies, NullLogger<AccountPoolService>.Instance);
+
+        var cnPicks = pool.PickOrderedAvailable(SpectatorRegion.China);
+        var intPicks = pool.PickOrderedAvailable(SpectatorRegion.Abroad);
+        Assert.Single(cnPicks);
+        Assert.Equal("default", cnPicks[0].Id);
+        Assert.Single(intPicks);
+        Assert.Equal("int-live", intPicks[0].Id);
+
+        // Blocking China version does not affect Abroad
+        pool.RecordResourceVersionFailure(cnPicks[0], new UnsupportedResourceVersionException(3, 0, 2, 0));
+        Assert.NotNull(pool.GetResourceVersionBlock(SpectatorRegion.China));
+        Assert.Null(pool.GetResourceVersionBlock(SpectatorRegion.Abroad));
+
+        var regions = pool.GetRegionStatuses();
+        Assert.False(regions[SpectatorRegion.China].Ready);
+        Assert.True(regions[SpectatorRegion.China].VersionBlocked);
+        Assert.True(regions[SpectatorRegion.Abroad].Ready);
+        Assert.Equal(1, regions[SpectatorRegion.Abroad].AvailableAccounts);
+        Assert.Equal(2, regions[SpectatorRegion.Abroad].TotalAccounts);
     }
 
     public void Dispose()

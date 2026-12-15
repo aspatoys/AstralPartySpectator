@@ -33,6 +33,12 @@ public sealed class AccountUnavailableException(string reason, TimeSpan? retryAf
 public sealed class SessionKickedException(string message = "Official server disconnected the account.")
     : IOException(message);
 
+public sealed class CredentialExpiredException(DateTime? expiresUtc = null)
+    : InvalidOperationException("Account login credential has expired.")
+{
+    public DateTime? ExpiresUtc { get; } = expiresUtc;
+}
+
 public sealed class QueryBusyException() : Exception("Query concurrency capacity reached.");
 
 public static class ServerErrorMessages

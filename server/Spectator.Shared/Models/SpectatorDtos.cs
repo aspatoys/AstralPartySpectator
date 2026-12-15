@@ -2,6 +2,75 @@ using System.Text.Json.Serialization;
 
 namespace Spectator.Shared.Models;
 
+/// <summary>Canonical server region helpers ("china" for CN, "abroad" for international).</summary>
+public static class SpectatorRegion
+{
+    public const string China = "china";
+    public const string Abroad = "abroad";
+
+    public static readonly string[] All = [China, Abroad];
+
+    /// <summary>Normalizes a query/API region parameter; empty defaults to "china".</summary>
+    public static bool TryNormalizeQuery(string? value, out string normalized)
+    {
+        var trimmed = (value ?? "").Trim().ToLowerInvariant();
+        switch (trimmed)
+        {
+            case "" or "cn" or "china":
+                normalized = China;
+                return true;
+            case "int" or "intl" or "abroad" or "global":
+                normalized = Abroad;
+                return true;
+            default:
+                normalized = "";
+                return false;
+        }
+    }
+
+    /// <summary>Normalizes the optional region field stored inside account.json.</summary>
+    public static bool TryNormalizeCredentialField(string? value, out string normalized)
+    {
+        var trimmed = (value ?? "").Trim().ToLowerInvariant();
+        switch (trimmed)
+        {
+            case "":
+                normalized = "";
+                return true;
+            case "china" or "cn":
+                normalized = China;
+                return true;
+            case "abroad" or "int" or "intl" or "global":
+                normalized = Abroad;
+                return true;
+            default:
+                normalized = "";
+                return false;
+        }
+    }
+
+    /// <summary>Fallback heuristic when only host metadata is available (protocol inspection is authoritative).</summary>
+    public static string InferFromHostOrField(string? declaredRegion, string? host)
+    {
+        if (TryNormalizeCredentialField(declaredRegion, out var parsed) && parsed.Length > 0)
+            return parsed;
+        if (!string.IsNullOrWhiteSpace(host) &&
+            (host.Contains("star-engine.com", StringComparison.OrdinalIgnoreCase) ||
+             host.Contains("-int-", StringComparison.OrdinalIgnoreCase)))
+        {
+            return Abroad;
+        }
+        return China;
+    }
+
+    public static string DisplayName(string? region) => region switch
+    {
+        Abroad => "国际服",
+        China => "国服",
+        _ => "未知区服",
+    };
+}
+
 /// <summary>Account login handoff JSON exported by AccountCredentialMod.</summary>
 public sealed record AuthHandoff(
     string Nonce,
@@ -12,7 +81,8 @@ public sealed record AuthHandoff(
     string ConnectRequestBase64,
     int ProtocolVersion1 = 1,
     int ProtocolVersion2 = 0,
-    int ProtocolVersion3 = 0);
+    int ProtocolVersion3 = 0,
+    string Region = "");
 
 /// <summary>Strongly-typed card item returned by /query (100% compatible with HandViewerMod).</summary>
 public sealed record CardDto(
@@ -108,7 +178,10 @@ public sealed record AccountStatusDto(
     int AcceptedVersion2,
     int ServerVersion1,
     int ServerVersion2,
-    bool IsAvailable);
+    bool IsAvailable,
+    string? Region = null,
+    DateTime? TokenExpiresUtc = null,
+    bool TokenExpired = false);
 
 public sealed record AccountPoolSummaryDto(
     int TotalAccounts,
@@ -166,6 +239,13 @@ public sealed record IpRuleDto(
     DateTime? ExpiresUtc,
     long HitCount);
 
+public sealed record RegionPoolStatusDto(
+    string Region,
+    bool Ready,
+    int AvailableAccounts,
+    int TotalAccounts,
+    bool VersionBlocked);
+
 public sealed record PublicSystemStatusDto(
     string Service,
     string Version,
@@ -174,7 +254,8 @@ public sealed record PublicSystemStatusDto(
     int TotalAccounts,
     bool KeepAliveEnabled,
     long UptimeSeconds,
-    DateTimeOffset TimestampUtc);
+    DateTimeOffset TimestampUtc,
+    IReadOnlyDictionary<string, RegionPoolStatusDto>? Regions = null);
 
 public sealed record RuntimeDiagnosticsDto(
     string Service,

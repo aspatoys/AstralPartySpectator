@@ -39,6 +39,16 @@ export interface SpectatorSnapshot {
   players: PlayerHand[];
 }
 
+export type ServerRegion = "china" | "abroad";
+
+export interface RegionPoolStatus {
+  region: ServerRegion;
+  ready: boolean;
+  availableAccounts: number;
+  totalAccounts: number;
+  versionBlocked: boolean;
+}
+
 export interface PublicSystemStatus {
   service: string;
   version: string;
@@ -48,6 +58,7 @@ export interface PublicSystemStatus {
   keepAliveEnabled: boolean;
   uptimeSeconds: number;
   timestampUtc: string;
+  regions?: Record<string, RegionPoolStatus>;
 }
 
 export interface QueryErrorPayload {

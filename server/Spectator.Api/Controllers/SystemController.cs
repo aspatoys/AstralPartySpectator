@@ -15,15 +15,17 @@ public sealed class SystemController(SystemInfoService systemInfo, AccountPoolSe
     public ActionResult<PublicSystemStatusDto> Get()
     {
         var snap = systemInfo.GetSnapshot();
+        var regions = pool.GetRegionStatuses();
         var available = pool.AvailableCount;
         return Ok(new PublicSystemStatusDto(
             Service: snap.Service,
             Version: snap.Version,
-            Ready: available > 0 && pool.ResourceVersionBlock is null,
+            Ready: regions.Values.Any(r => r.Ready),
             AvailableAccounts: available,
             TotalAccounts: pool.TotalCount,
             KeepAliveEnabled: pool.EffectiveKeepAliveEnabled,
             UptimeSeconds: snap.UptimeSeconds,
-            TimestampUtc: snap.TimestampUtc));
+            TimestampUtc: snap.TimestampUtc,
+            Regions: regions));
     }
 }

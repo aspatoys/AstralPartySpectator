@@ -143,6 +143,9 @@ export interface AccountStatus {
   serverVersion1: number;
   serverVersion2: number;
   isAvailable: boolean;
+  region?: "china" | "abroad" | string | null;
+  tokenExpiresUtc?: string | null;
+  tokenExpired?: boolean;
 }
 
 export interface AccountPoolSummary {

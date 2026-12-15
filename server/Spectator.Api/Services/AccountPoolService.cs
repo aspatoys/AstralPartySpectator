@@ -24,32 +24,49 @@ public sealed class AccountPoolService : IHostedService, IAsyncDisposable
 
         private AccountRecord meta;
         private AuthHandoff? handoff;
+        private string? region;
+        private DateTime? tokenExpiresUtc;
         private SpectatorSession? keepAliveSession;
 
-        public RuntimeSlot(AccountRecord meta, AuthHandoff? handoff)
+        public RuntimeSlot(AccountRecord meta, AuthHandoff? handoff, string? region, DateTime? tokenExpiresUtc)
         {
             Id = meta.Id;
             this.meta = meta;
             this.handoff = handoff;
+            this.region = region;
+            this.tokenExpiresUtc = tokenExpiresUtc;
         }
 
         public AccountRecord Meta => Volatile.Read(ref meta);
         public AuthHandoff? Handoff => Volatile.Read(ref handoff);
+        public string? Region => Volatile.Read(ref region);
+        public DateTime? TokenExpiresUtc => tokenExpiresUtc;
         public SpectatorSession? KeepAliveSession => Volatile.Read(ref keepAliveSession);
 
         public void UpdateMeta(AccountRecord next) => Volatile.Write(ref meta, next);
-        public void UpdateHandoff(AuthHandoff? next) => Volatile.Write(ref handoff, next);
+        public void UpdateHandoff(AuthHandoff? next, string? nextRegion, DateTime? nextTokenExpiresUtc)
+        {
+            Volatile.Write(ref handoff, next);
+            Volatile.Write(ref region, nextRegion);
+            tokenExpiresUtc = nextTokenExpiresUtc;
+        }
 
         public SpectatorSession? SwapKeepAliveSession(SpectatorSession? next) =>
             Interlocked.Exchange(ref keepAliveSession, next);
+
+        public bool IsTokenExpired => tokenExpiresUtc is { } exp && exp <= DateTime.UtcNow;
 
         public bool IsAvailable
         {
             get
             {
                 var m = Meta;
-                return m.Enabled && Handoff is not null &&
-                       (m.CooldownUntilUtc is null || m.CooldownUntilUtc <= DateTime.UtcNow);
+                if (!m.Enabled || Handoff is null || string.IsNullOrEmpty(Region))
+                    return false;
+                if (m.CooldownUntilUtc is not null && m.CooldownUntilUtc > DateTime.UtcNow)
+                    return false;
+                // An already-authenticated keep-alive TCP connection does not re-send ConnectC2S.
+                return KeepAliveSession is { IsHealthy: true } || !IsTokenExpired;
             }
         }
 
@@ -75,6 +92,7 @@ public sealed class AccountPoolService : IHostedService, IAsyncDisposable
             var m = Meta;
             var h = Handoff;
             var ka = KeepAliveSession;
+            var exp = TokenExpiresUtc;
             return new AccountStatusDto(
                 Id: Id,
                 Label: m.Label,
@@ -100,7 +118,10 @@ public sealed class AccountPoolService : IHostedService, IAsyncDisposable
                 AcceptedVersion2: h?.ProtocolVersion2 ?? 0,
                 ServerVersion1: serverV1,
                 ServerVersion2: serverV2,
-                IsAvailable: IsAvailable);
+                IsAvailable: IsAvailable,
+                Region: Region,
+                TokenExpiresUtc: exp,
+                TokenExpired: exp is not null && exp <= DateTime.UtcNow);
         }
     }
 
@@ -114,8 +135,8 @@ public sealed class AccountPoolService : IHostedService, IAsyncDisposable
     private readonly object gate = new();
     private readonly Dictionary<string, RuntimeSlot> slots = new(StringComparer.OrdinalIgnoreCase);
 
-    private UnsupportedResourceVersionException? resourceVersionBlock;
-    private DateTime resourceVersionBlockedAt;
+    private readonly Dictionary<string, (UnsupportedResourceVersionException Ex, DateTime BlockedAt)> resourceVersionBlocks =
+        new(StringComparer.OrdinalIgnoreCase);
     private CancellationTokenSource? sweeperCts;
     private Task sweeperTask = Task.CompletedTask;
 
@@ -140,51 +161,108 @@ public sealed class AccountPoolService : IHostedService, IAsyncDisposable
     public int TotalCount { get { lock (gate) return slots.Count; } }
     public int AvailableCount { get { lock (gate) return slots.Values.Count(s => s.IsAvailable); } }
     public int ActiveKeepAliveCount { get { lock (gate) return slots.Values.Count(s => s.KeepAliveSession is { IsHealthy: true }); } }
-    public bool AnyCredentialed { get { lock (gate) return slots.Values.Any(s => s.Handoff is not null); } }
-    public bool AnyEnabled { get { lock (gate) return slots.Values.Any(s => s.Meta.Enabled && s.Handoff is not null); } }
-
-    public UnsupportedResourceVersionException? ResourceVersionBlock
+    public bool AnyCredentialed(string? region = null)
     {
-        get
+        lock (gate) return slots.Values.Any(s => MatchesRegion(s, region) && s.Handoff is not null);
+    }
+
+    public bool AnyEnabled(string? region = null)
+    {
+        lock (gate) return slots.Values.Any(s => MatchesRegion(s, region) && s.Meta.Enabled && s.Handoff is not null);
+    }
+
+    public bool AnyNonExpiredOrLive(string? region = null)
+    {
+        lock (gate)
         {
-            lock (gate)
-            {
-                return resourceVersionBlock is not null && DateTime.UtcNow - resourceVersionBlockedAt < ResourceVersionBlockLifetime
-                    ? resourceVersionBlock
-                    : null;
-            }
+            return slots.Values.Any(s =>
+                MatchesRegion(s, region) &&
+                s.Meta.Enabled &&
+                s.Handoff is not null &&
+                (s.KeepAliveSession is { IsHealthy: true } || !s.IsTokenExpired));
         }
     }
 
-    public DateTime? NextCooldownUtc
+    public UnsupportedResourceVersionException? GetResourceVersionBlock(string? region = null)
     {
-        get
+        var now = DateTime.UtcNow;
+        lock (gate)
         {
-            var now = DateTime.UtcNow;
-            lock (gate)
+            if (!string.IsNullOrEmpty(region))
             {
-                return slots.Values
-                    .Where(s => s.Meta.Enabled && s.Handoff is not null && s.Meta.CooldownUntilUtc > now)
-                    .Select(s => s.Meta.CooldownUntilUtc!.Value)
-                    .OrderBy(t => t)
-                    .FirstOrDefault();
+                return resourceVersionBlocks.TryGetValue(region, out var entry) &&
+                       now - entry.BlockedAt < ResourceVersionBlockLifetime
+                    ? entry.Ex
+                    : null;
+            }
+
+            foreach (var entry in resourceVersionBlocks.Values)
+            {
+                if (now - entry.BlockedAt < ResourceVersionBlockLifetime)
+                    return entry.Ex;
+            }
+            return null;
+        }
+    }
+
+    public UnsupportedResourceVersionException? ResourceVersionBlock => GetResourceVersionBlock();
+
+    public DateTime? GetNextCooldownUtc(string? region = null)
+    {
+        var now = DateTime.UtcNow;
+        lock (gate)
+        {
+            return slots.Values
+                .Where(s =>
+                    MatchesRegion(s, region) &&
+                    s.Meta.Enabled &&
+                    s.Handoff is not null &&
+                    (s.KeepAliveSession is { IsHealthy: true } || !s.IsTokenExpired) &&
+                    s.Meta.CooldownUntilUtc > now)
+                .Select(s => s.Meta.CooldownUntilUtc!.Value)
+                .OrderBy(t => t)
+                .FirstOrDefault();
+        }
+    }
+
+    public IReadOnlyDictionary<string, RegionPoolStatusDto> GetRegionStatuses()
+    {
+        var result = new Dictionary<string, RegionPoolStatusDto>(StringComparer.Ordinal);
+        lock (gate)
+        {
+            foreach (var r in SpectatorRegion.All)
+            {
+                int total = slots.Values.Count(s => string.Equals(s.Region, r, StringComparison.Ordinal) && s.Handoff is not null);
+                int avail = slots.Values.Count(s => string.Equals(s.Region, r, StringComparison.Ordinal) && s.IsAvailable);
+                bool blocked = GetResourceVersionBlock(r) is not null;
+                result[r] = new RegionPoolStatusDto(
+                    Region: r,
+                    Ready: avail > 0 && !blocked,
+                    AvailableAccounts: avail,
+                    TotalAccounts: total,
+                    VersionBlocked: blocked);
             }
         }
+        return result;
     }
 
     public AccountPoolSummaryDto GetSummary()
     {
         var sec = policyCache.GetSecurityConfig();
-        var block = ResourceVersionBlock;
-        int sv1 = block?.ServerVersion1 ?? 0;
-        int sv2 = block?.ServerVersion2 ?? 0;
+        var anyBlock = GetResourceVersionBlock();
+        int globalSv1 = anyBlock?.ServerVersion1 ?? 0;
+        int globalSv2 = anyBlock?.ServerVersion2 ?? 0;
 
         AccountStatusDto[] list;
         lock (gate)
         {
             list = slots.Values
                 .OrderBy(s => s.Id, StringComparer.OrdinalIgnoreCase)
-                .Select(s => s.ToStatus(sv1, sv2))
+                .Select(s =>
+                {
+                    var b = string.IsNullOrEmpty(s.Region) ? null : GetResourceVersionBlock(s.Region);
+                    return s.ToStatus(b?.ServerVersion1 ?? 0, b?.ServerVersion2 ?? 0);
+                })
                 .ToArray();
         }
 
@@ -193,18 +271,21 @@ public sealed class AccountPoolService : IHostedService, IAsyncDisposable
             AvailableAccounts: list.Count(a => a.IsAvailable),
             KeepAliveEnabled: sec.EffectiveKeepAliveEnabled,
             KeepAliveIdleSeconds: sec.EffectiveKeepAliveIdleSeconds,
-            ObservedServerVersion1: sv1,
-            ObservedServerVersion2: sv2,
+            ObservedServerVersion1: globalSv1,
+            ObservedServerVersion2: globalSv2,
             Accounts: list);
     }
 
-    public IReadOnlyList<RuntimeSlot> PickOrderedAvailable(ISet<string>? exclude = null)
+    public IReadOnlyList<RuntimeSlot> PickOrderedAvailable(string region, ISet<string>? exclude = null)
     {
         long now = Stopwatch.GetTimestamp();
         lock (gate)
         {
             return slots.Values
-                .Where(s => s.IsAvailable && (exclude is null || !exclude.Contains(s.Id)))
+                .Where(s =>
+                    string.Equals(s.Region, region, StringComparison.Ordinal) &&
+                    s.IsAvailable &&
+                    (exclude is null || !exclude.Contains(s.Id)))
                 .OrderByDescending(s => now >= Volatile.Read(ref s.NextAdmitTicks))
                 .ThenByDescending(s => s.KeepAliveSession is { IsHealthy: true })
                 .ThenBy(s => Volatile.Read(ref s.InFlight))
@@ -213,6 +294,9 @@ public sealed class AccountPoolService : IHostedService, IAsyncDisposable
                 .ToArray();
         }
     }
+
+    private static bool MatchesRegion(RuntimeSlot slot, string? region) =>
+        string.IsNullOrEmpty(region) || string.Equals(slot.Region, region, StringComparison.Ordinal);
 
     public void ReloadFromDisk()
     {
@@ -226,14 +310,39 @@ public sealed class AccountPoolService : IHostedService, IAsyncDisposable
             {
                 activeIds.Add(rec.Id);
                 AuthHandoff? loaded = null;
-                try { loaded = credentials.TryLoad(rec.Id); }
-                catch (Exception ex) { logger.LogWarning(ex, "Failed to load credential for account {Id}.", rec.Id); }
+                string? resolvedRegion = null;
+                DateTime? tokenExpiresUtc = null;
+                try
+                {
+                    loaded = credentials.TryLoad(rec.Id);
+                    if (loaded is not null)
+                    {
+                        try
+                        {
+                            (resolvedRegion, tokenExpiresUtc) = SpectatorSession.InspectCredential(protocol, loaded);
+                        }
+                        catch (FileNotFoundException)
+                        {
+                            // Schema DLLs may not be present in some minimal test setups; fall back to metadata.
+                            resolvedRegion = SpectatorRegion.InferFromHostOrField(loaded.Region, loaded.Host);
+                        }
+                        catch (Exception ex)
+                        {
+                            logger.LogWarning("Rejected invalid credential for account {Id}: {Reason}.", rec.Id, ex.GetType().Name);
+                            loaded = null;
+                        }
+                    }
+                }
+                catch (Exception ex)
+                {
+                    logger.LogWarning("Failed to load credential for account {Id}: {Reason}.", rec.Id, ex.GetType().Name);
+                }
 
                 if (slots.TryGetValue(rec.Id, out var existing))
                 {
                     bool credChanged = existing.Handoff != loaded;
                     existing.UpdateMeta(rec);
-                    existing.UpdateHandoff(loaded);
+                    existing.UpdateHandoff(loaded, resolvedRegion, tokenExpiresUtc);
                     if (credChanged || !rec.Enabled)
                     {
                         var old = existing.SwapKeepAliveSession(null);
@@ -242,7 +351,7 @@ public sealed class AccountPoolService : IHostedService, IAsyncDisposable
                 }
                 else
                 {
-                    slots[rec.Id] = new RuntimeSlot(rec, loaded);
+                    slots[rec.Id] = new RuntimeSlot(rec, loaded, resolvedRegion, tokenExpiresUtc);
                 }
             }
 
@@ -255,8 +364,8 @@ public sealed class AccountPoolService : IHostedService, IAsyncDisposable
                 }
             }
 
-            // Reloading fresh credentials/resource versions clears any cached version block
-            resourceVersionBlock = null;
+            // Reloading fresh credentials/resource versions clears any cached version blocks
+            resourceVersionBlocks.Clear();
         }
 
         foreach (var s in sessionsToDispose) _ = s.DisposeAsync();
@@ -266,7 +375,10 @@ public sealed class AccountPoolService : IHostedService, IAsyncDisposable
     {
         store.RecordAccountSuccess(slot.Id, countAsQuerySuccess);
         RefreshSlotMeta(slot);
-        lock (gate) resourceVersionBlock = null;
+        if (!string.IsNullOrEmpty(slot.Region))
+        {
+            lock (gate) resourceVersionBlocks.Remove(slot.Region);
+        }
     }
 
     public void RecordFailure(RuntimeSlot slot, string error, bool kick, TimeSpan? cooldown)
@@ -281,13 +393,13 @@ public sealed class AccountPoolService : IHostedService, IAsyncDisposable
     {
         store.RecordAccountFailure(slot.Id, "resource_version", kick: false, DateTime.UtcNow.AddSeconds(15));
         RefreshSlotMeta(slot);
+        var regionKey = slot.Region ?? SpectatorRegion.China;
         lock (gate)
         {
-            resourceVersionBlock = ex;
-            resourceVersionBlockedAt = DateTime.UtcNow;
+            resourceVersionBlocks[regionKey] = (ex, DateTime.UtcNow);
         }
-        logger.LogWarning("Server resource version {Sv1}.{Sv2} exceeds account {Id} accepted {Av1}.{Av2}.",
-            ex.ServerVersion1, ex.ServerVersion2, slot.Id, ex.AcceptedVersion1, ex.AcceptedVersion2);
+        logger.LogWarning("Server resource version {Sv1}.{Sv2} exceeds account {Id} ({Region}) accepted {Av1}.{Av2}.",
+            ex.ServerVersion1, ex.ServerVersion2, slot.Id, regionKey, ex.AcceptedVersion1, ex.AcceptedVersion2);
     }
 
     public async Task<AccountTestResultDto> TestAccountAsync(string id, CancellationToken ct)
@@ -319,10 +431,26 @@ public sealed class AccountPoolService : IHostedService, IAsyncDisposable
 
             store.RecordAccountTest(slot.Id);
             RefreshSlotMeta(slot);
-            lock (gate) resourceVersionBlock = null;
-            var block = ResourceVersionBlock;
-            return new AccountTestResultDto(true, $"登录测试通过（耗时 {sw.ElapsedMilliseconds} ms）。", null, sw.ElapsedMilliseconds,
+            if (!string.IsNullOrEmpty(slot.Region))
+            {
+                lock (gate) resourceVersionBlocks.Remove(slot.Region);
+            }
+            var block = string.IsNullOrEmpty(slot.Region) ? null : GetResourceVersionBlock(slot.Region);
+            var regionLabel = SpectatorRegion.DisplayName(slot.Region);
+            return new AccountTestResultDto(true, $"{regionLabel}登录测试通过（耗时 {sw.ElapsedMilliseconds} ms）。", null, sw.ElapsedMilliseconds,
                 slot.ToStatus(block?.ServerVersion1 ?? 0, block?.ServerVersion2 ?? 0));
+        }
+        catch (CredentialExpiredException expired)
+        {
+            sw.Stop();
+            RecordFailure(slot, "credential_expired", kick: false, cooldown: null);
+            var expText = expired.ExpiresUtc.HasValue
+                ? $"（已于 {expired.ExpiresUtc.Value.ToLocalTime():yyyy-MM-dd HH:mm:ss} 过期）"
+                : "";
+            return new AccountTestResultDto(false,
+                $"该账号的登录凭据已过期{expText}，请重新登录游戏并导出最新 account.json。",
+                "credential_expired", sw.ElapsedMilliseconds,
+                slot.ToStatus(0, 0));
         }
         catch (UnsupportedResourceVersionException v)
         {

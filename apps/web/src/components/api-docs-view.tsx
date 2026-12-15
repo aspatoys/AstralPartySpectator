@@ -38,9 +38,11 @@ for player in data["players"]:
 
 const ERROR_ROWS = [
   { error: "invalid_watch_code", status: "400", desc: "缺少观战码，或包含控制字符 / 首尾空白" },
+  { error: "invalid_region", status: "400", desc: "区服参数无效，仅支持 cn/china（国服）或 int/abroad（国际服）" },
   { error: "unsupported_mode", status: "409", desc: "仅支持官方多人 PVE 观战房间（MapType 4 / 12）" },
   { error: "server_rejected", status: "409", desc: "官方服务器拒绝（serverError 11081 无效/过期、11080 已结束、11079 未开始、11082 已满等）" },
   { error: "resource_version_unsupported", status: "409", desc: "游戏热更后服务端资源版本高于账号凭据，需要管理员同步版本或重新导出凭据" },
+  { error: "credentials_expired", status: "409", desc: "当前区服账号的登录凭据已过期（国际服 JWT 有效期约 1 小时），需要重新导出凭据" },
   { error: "no_credentials / accounts_cooling_down", status: "409", desc: "服务端无可用账号或全部账号正在冷却（响应头含 Retry-After）" },
   { error: "rate_limited / client_version_rate_limited", status: "429", desc: "触发单 IP 限流或客户端版本限流（请按 Retry-After 退避）" },
   { error: "query_busy", status: "503", desc: "并发队列或账号节拍已满（响应头含 Retry-After）" },
@@ -151,13 +153,13 @@ export function ApiDocsView() {
             <tbody className="divide-y divide-zinc-100 text-zinc-700">
               <tr>
                 <td className="py-3 pr-4"><span className="rounded bg-emerald-50 px-2 py-0.5 font-mono text-xs font-semibold text-emerald-700">GET</span></td>
-                <td className="py-3 pr-4 font-mono text-xs">/query?id=&lt;观战码&gt;</td>
-                <td className="py-3 text-xs">按观战码查询 PVE 房间四名玩家手牌（支持 1.5s 微缓存与同房间并发合并；兼容 /api/query）</td>
+                <td className="py-3 pr-4 font-mono text-xs">/query?id=&lt;观战码&gt;&amp;region=cn|int</td>
+                <td className="py-3 text-xs">按观战码查询 PVE 房间四名玩家手牌（region 可选，默认 cn/china；国际服传 int/abroad；兼容 /api/query）</td>
               </tr>
               <tr>
                 <td className="py-3 pr-4"><span className="rounded bg-blue-50 px-2 py-0.5 font-mono text-xs font-semibold text-blue-700">POST</span></td>
                 <td className="py-3 pr-4 font-mono text-xs">/query</td>
-                <td className="py-3 text-xs">同上，JSON 请求体 <code className="rounded bg-zinc-100 px-1 py-0.5">{`{"watchCode":"..."}`}</code></td>
+                <td className="py-3 text-xs">同上，JSON 请求体 <code className="rounded bg-zinc-100 px-1 py-0.5">{`{"watchCode":"...","region":"cn|int"}`}</code>（region 可省略）</td>
               </tr>
               <tr>
                 <td className="py-3 pr-4"><span className="rounded bg-emerald-50 px-2 py-0.5 font-mono text-xs font-semibold text-emerald-700">GET</span></td>

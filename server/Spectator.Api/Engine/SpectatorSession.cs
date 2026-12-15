@@ -1,5 +1,6 @@
 using System.Collections;
 using System.Globalization;
+using System.Text.Json;
 using Spectator.Shared.Models;
 
 namespace Spectator.Api.Engine;
@@ -74,9 +75,9 @@ public sealed class SpectatorSession : IAsyncDisposable
         if (tcp is not null) throw new InvalidOperationException("Session already connected.");
 
         var requestBytes = Convert.FromBase64String(auth.ConnectRequestBase64);
-        var loginMsg = protocol.Parse("party.protocol.ConnectC2S", requestBytes);
-        if (ProtocolMessages.Get(loginMsg, "Auth")?.ToString() != "China" || ProtocolMessages.Get(loginMsg, "China") is null)
-            throw new InvalidOperationException("Only normal China channel authentication is accepted.");
+        var (_, tokenExpiresUtc) = InspectCredential(protocol, auth, requestBytes);
+        if (tokenExpiresUtc is { } expiry && expiry <= DateTime.UtcNow)
+            throw new CredentialExpiredException(expiry);
 
         var client = new NativeTcpClient(rpcTimeout: TimeSpan.FromSeconds(15));
         client.FrameReceived += OnFrameReceived;
@@ -558,6 +559,76 @@ public sealed class SpectatorSession : IAsyncDisposable
 
     private static long ToLong(object? value) =>
         value is null ? 0 : Convert.ToInt64(value, CultureInfo.InvariantCulture);
+
+    /// <summary>
+    /// Validates ConnectC2S authentication channel (China or Abroad; rejects Dev/unknown/mismatched region)
+    /// and extracts JWT expiration time when present (international MaxSDK Sid is a ~1h HS256 JWT).
+    /// </summary>
+    public static (string Region, DateTime? TokenExpiresUtc) InspectCredential(
+        ProtocolMessages protocol,
+        AuthHandoff auth,
+        byte[]? decodedBytes = null)
+    {
+        var requestBytes = decodedBytes ?? Convert.FromBase64String(auth.ConnectRequestBase64);
+        var loginMsg = protocol.Parse("party.protocol.ConnectC2S", requestBytes);
+        var region = ResolveLoginRegion(loginMsg)
+            ?? throw new InvalidOperationException("Only normal China or Abroad channel authentication is accepted.");
+
+        if (SpectatorRegion.TryNormalizeCredentialField(auth.Region, out var declared) &&
+            declared.Length > 0 &&
+            !string.Equals(declared, region, StringComparison.Ordinal))
+        {
+            throw new InvalidDataException($"Credential region '{declared}' does not match ConnectC2S auth '{region}'.");
+        }
+
+        return (region, ExtractTokenExpiry(loginMsg));
+    }
+
+    public static string? ResolveLoginRegion(object? loginMsg)
+    {
+        if (loginMsg is null) return null;
+        var authKind = ProtocolMessages.Get(loginMsg, "Auth")?.ToString();
+        if (authKind is not ("China" or "Abroad")) return null;
+        if (ProtocolMessages.Get(loginMsg, authKind) is null || ProtocolMessages.Get(loginMsg, "Dev") is not null)
+            return null;
+        return authKind == "China" ? SpectatorRegion.China : SpectatorRegion.Abroad;
+    }
+
+    public static DateTime? ExtractTokenExpiry(object? loginMsg)
+    {
+        if (loginMsg is null) return null;
+        foreach (var holderName in new[] { "Abroad", "China" })
+        {
+            var holder = ProtocolMessages.Get(loginMsg, holderName);
+            if (holder is null) continue;
+            var sid = ProtocolMessages.TryGet(holder, "Sid")?.ToString();
+            if (TryParseJwtExpiry(sid) is { } exp) return exp;
+        }
+        return null;
+    }
+
+    public static DateTime? TryParseJwtExpiry(string? token)
+    {
+        var parts = token?.Split('.');
+        if (parts is not { Length: 3 } || parts[1].Length is 0 or > 4096) return null;
+        try
+        {
+            var text = parts[1].Replace('-', '+').Replace('_', '/');
+            text = text.PadRight(text.Length + (4 - text.Length % 4) % 4, '=');
+            using var payload = JsonDocument.Parse(Convert.FromBase64String(text));
+            if (payload.RootElement.TryGetProperty("exp", out var value) &&
+                value.TryGetInt64(out var seconds) &&
+                seconds is > 0 and <= 253402300799)
+            {
+                return DateTimeOffset.FromUnixTimeSeconds(seconds).UtcDateTime;
+            }
+        }
+        catch
+        {
+            // Opaque session strings (e.g. CN China.Sid) are not JWTs and carry no embedded expiry.
+        }
+        return null;
+    }
 
     public async ValueTask DisposeAsync()
     {
